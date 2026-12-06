@@ -1,0 +1,57 @@
+name: kubeco
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    environment:
+      CLICKHOUSE_DB: kubeco
+      CLICKHOUSE_USER: kubeco
+      CLICKHOUSE_PASSWORD: kubeco
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  mock-opencost:
+    build:
+      context: .
+      target: mock
+    command: ["-addr", ":9003", "-pods", "2000", "-namespaces", "40"]
+    ports:
+      - "9003:9003"
+    healthcheck:
+      test: ["CMD", "/mock-opencost", "-h"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  kubeco:
+    build:
+      context: .
+      target: kubeco
+    command: ["all", "-config", "/etc/kubeco/config.yaml"]
+    environment:
+      KUBECO_LOG_LEVEL: info
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./deploy/config.docker.yaml:/etc/kubeco/config.yaml:ro
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      mock-opencost:
+        condition: service_started
+
+volumes:
+  clickhouse-data:

@@ -1,0 +1,313 @@
+# Real mode on k3s
+
+This overlay runs kubeco against a real OpenCost instance instead of the
+synthetic `mock-opencost` used by the demo manifest.
+
+```
+Prometheus ──▶ OpenCost ──▶ kubeco collector ──▶ ClickHouse ──▶ kubeco API/UI
+```
+
+The overlay reuses `deploy/k8s/base` and:
+
+- removes the `mock-opencost` Deployment and Service;
+- points the collector at `http://opencost.opencost.svc.cluster.local:9003`;
+- sets `cluster_id: k3s`.
+
+## Prerequisites
+
+- A reachable Kubernetes cluster (k3s, k3d, kind, ...).
+- `kubectl` and Helm 3.
+- The kubeco image available to the cluster (see below).
+- Enough resources for Prometheus, OpenCost, ClickHouse and kubeco. On a small
+  lab node, expect roughly 500 MiB–1 GiB of memory for the observability stack.
+
+## 1. Install Prometheus
+
+OpenCost reads Kubernetes metrics from Prometheus. The Prometheus chart installs
+`kube-state-metrics` and `node-exporter` by default, which OpenCost needs.
+
+```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo update
+
+helm upgrade --install prometheus prometheus-community/prometheus \
+  --namespace prometheus-system --create-namespace \
+  --set prometheus-pushgateway.enabled=false \
+  --set alertmanager.enabled=false \
+  -f https://raw.githubusercontent.com/opencost/opencost/develop/kubernetes/prometheus/extraScrapeConfigs.yaml
+```
+
+If you already run Prometheus, skip this step and adapt the OpenCost values.
+
+## 2. Install OpenCost
+
+```bash
+helm repo add opencost https://opencost.github.io/opencost-helm-chart
+helm repo update
+
+helm upgrade --install opencost opencost/opencost \
+  --namespace opencost --create-namespace \
+  -f deploy/k8s/real/opencost-values.yaml
+```
+
+`deploy/k8s/real/opencost-values.yaml` contains three important settings:
+
+- **Prometheus endpoint** — the chart's `prometheus-server` Service exposes port
+  **80**, not 9090. Pointing OpenCost at `:9090` makes its startup probe fail
+  with `connection refused`.
+- **Custom pricing** — `customPricing.enabled: true` writes a local pricing
+  ConfigMap. Without it, OpenCost may fail to download `default.json` (for
+  example in an air-gapped or restricted container) and fall back to zero
+  prices. The values use the OpenCost on-prem defaults.
+- **Cluster ID** — `exporter.defaultClusterId: k3s`. This value is copied into
+  every allocation and must match the collector's `cluster_id`.
+
+Wait for both containers (OpenCost API and UI) to be ready:
+
+```bash
+kubectl -n opencost rollout status deploy/opencost --timeout=300s
+kubectl -n opencost get pods
+```
+
+## 3. Verify OpenCost
+
+```bash
+kubectl -n opencost port-forward svc/opencost 9003:9003
+curl 'http://localhost:9003/allocation/compute?window=60m' | head -c 500
+```
+
+A healthy response is HTTP 200 with a JSON `data` array. If the array is empty,
+wait one or two scrape intervals (60s each) for Prometheus to collect metrics.
+
+Confirm that costs are non-zero:
+
+```bash
+curl -s 'http://localhost:9003/allocation/compute?window=60m' \
+  | jq -r '.data[0] | to_entries[] | [.value.properties.namespace, .value.totalCost] | @tsv' \
+  | sort -k2 -nr | head
+```
+
+If all costs are zero, see [Troubleshooting](#troubleshooting).
+
+## 4. Build and import the kubeco image
+
+Build locally:
+
+```bash
+docker build --target kubeco -t kubeco-kubeco:local .
+```
+
+Import it into the cluster:
+
+```bash
+# k3s
+docker save kubeco-kubeco:local | sudo k3s ctr images import -
+
+# k3d
+k3d image import -c <cluster> kubeco-kubeco:local
+
+# kind
+kind load docker-image --name <cluster> kubeco-kubeco:local
+
+# or push to a registry and update image: in deploy/k8s/base/kubeco.yaml
+```
+
+## 5. Switch from the demo to real mode
+
+`kubectl apply` does not delete resources that are absent from the new
+manifest. If the demo stack is already running, remove the mock explicitly.
+
+The demo and real modes use the same ClickHouse database. Reset it when
+switching so demo allocations do not mix with real allocations:
+
+```bash
+# Stop writers
+kubectl -n kubeco scale deploy/kubeco --replicas=0
+kubectl -n kubeco scale deploy/clickhouse --replicas=0
+kubectl -n kubeco wait --for=delete pod -l app=kubeco --timeout=120s || true
+kubectl -n kubeco wait --for=delete pod -l app=clickhouse --timeout=120s || true
+
+# Drop demo data (skip this on a fresh install)
+kubectl -n kubeco delete pvc clickhouse-data --ignore-not-found
+
+# Deploy real mode (recreates ClickHouse + its PVC)
+kubectl apply -k deploy/k8s/real
+kubectl -n kubeco delete deploy/mock-opencost svc/mock-opencost --ignore-not-found
+
+kubectl -n kubeco rollout status deploy/clickhouse --timeout=300s
+kubectl -n kubeco rollout status deploy/kubeco --timeout=300s
+kubectl -n kubeco get pods,svc,pvc
+```
+
+On a fresh cluster, `kubectl apply -k deploy/k8s/real` is enough; the delete
+commands are harmless.
+
+## 6. Verify kubeco
+
+```bash
+kubectl -n kubeco port-forward svc/kubeco 8080:80
+# open http://localhost:8080
+```
+
+Or use the NodePort exposed by the base manifest:
+
+```bash
+NODE_IP=$(kubectl get node -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+echo "http://$NODE_IP:30085"
+```
+
+Check the API:
+
+```bash
+curl 'http://localhost:8080/api/v1/clusters'
+curl 'http://localhost:8080/api/v1/summary?window=24h'
+```
+
+The collector only ingests **completed, interval-aligned windows**. The real
+overlay uses **5-minute windows** with two windows of lookback, so costs appear
+within ~5 minutes instead of waiting for the top of the hour. This also matches
+OpenCost's behavior: its allocation API only computes recent windows (roughly the
+last 10 minutes of data). A pod that is down longer than that cannot backfill
+the missing windows from OpenCost, even with a larger lookback. ClickHouse is the
+long-term store; OpenCost is the near-real-time source.
+
+Watch the collector:
+
+```bash
+kubectl -n kubeco logs deploy/kubeco -f | grep 'ingested window'
+```
+
+A healthy line shows non-zero `samples` and `rollups`.
+
+## Configuration
+
+### Change the OpenCost URL or cluster name
+
+Edit `deploy/k8s/real/kustomization.yaml`, then re-apply:
+
+```bash
+kubectl apply -k deploy/k8s/real
+```
+
+The `cluster_id` in the ConfigMap must match OpenCost's
+`exporter.defaultClusterId` (or the `cluster` property returned by OpenCost).
+Otherwise allocations still ingest, but the cluster filter in the UI will not
+match the configured name.
+
+### Multiple clusters
+
+Add one entry per OpenCost endpoint under `collector.clusters` in the
+ConfigMap. Each entry needs a unique `name`/`cluster_id` and its own
+`opencost_url`. The collector scrapes clusters concurrently.
+
+### Existing Prometheus
+
+If Prometheus runs elsewhere, update `opencost.prometheus.internal` in
+`opencost-values.yaml` (namespace, service name and port), or use
+`opencost.prometheus.external` with a full URL. Re-run the Helm upgrade.
+
+### Custom pricing
+
+Edit the `costModel` block in `opencost-values.yaml` to match your hardware or
+internal chargeback rates, then upgrade OpenCost:
+
+```bash
+helm upgrade --install opencost opencost/opencost \
+  --namespace opencost \
+  -f deploy/k8s/real/opencost-values.yaml
+```
+
+OpenCost pricing units are `$/core-hour` for CPU, `$/GiB-hour` for RAM,
+`$/GiB-hour` for storage and `$/GB` for network egress. The committed values use
+the OpenCost on-prem defaults based on GCP `us-central1`.
+
+## Troubleshooting
+
+### OpenCost is not ready / startup probe fails
+
+Check the pod events and logs:
+
+```bash
+kubectl -n opencost describe pod -l app.kubernetes.io/name=opencost
+kubectl -n opencost logs deploy/opencost -c opencost --tail=100
+```
+
+The most common cause is the Prometheus Service port. The chart Service is
+`prometheus-server:80`; using `:9090` in the OpenCost values makes OpenCost
+unable to reach Prometheus. Verify:
+
+```bash
+kubectl -n prometheus-system get svc prometheus-server
+kubectl -n prometheus-system exec deploy/prometheus-server -c prometheus-server -- \
+  wget -qO- http://localhost:9090/-/ready
+```
+
+### All costs are zero
+
+Look for `No pricing found for key=default, setting values to 0` in the
+OpenCost logs. Enable `customPricing` in `opencost-values.yaml` and re-run the
+Helm upgrade. Also check that the OpenCost pod is not failing to write
+`/var/configs`; custom pricing avoids the download and write path.
+
+### kubeco shows no data
+
+1. Confirm OpenCost returns non-zero allocations (step 3).
+2. Wait for a completed 5-minute window (first data appears within ~5 minutes).
+3. Check the collector logs for `ingested window` and `samples=0`.
+4. Verify the cluster ID and URL in the `kubeco-config` ConfigMap.
+5. Confirm the collector can resolve the OpenCost Service:
+
+```bash
+kubectl -n kubeco exec deploy/kubeco -- wget -qO- \
+  http://opencost.opencost.svc.cluster.local:9003/allocation/compute?window=60m | head -c 200
+```
+
+### Mock still appears in the UI
+
+`kubectl apply` does not prune removed resources. Delete it explicitly:
+
+```bash
+kubectl -n kubeco delete deploy/mock-opencost svc/mock-opencost --ignore-not-found
+```
+
+### ImagePullBackOff
+
+The base manifest uses `imagePullPolicy: IfNotPresent` and the local image tag
+`kubeco-kubeco:local`. Import the image into the cluster (step 4) or change the
+image to a registry reference in `deploy/k8s/base/kubeco.yaml`.
+
+### Reset ClickHouse
+
+```bash
+kubectl -n kubeco scale deploy/kubeco --replicas=0
+kubectl -n kubeco scale deploy/clickhouse --replicas=0
+kubectl -n kubeco delete pvc clickhouse-data
+kubectl apply -k deploy/k8s/real
+kubectl -n kubeco rollout status deploy/clickhouse --timeout=300s
+kubectl -n kubeco rollout status deploy/kubeco --timeout=300s
+```
+
+## Uninstall
+
+```bash
+kubectl delete -k deploy/k8s/real
+helm uninstall opencost -n opencost
+helm uninstall prometheus -n prometheus-system
+```
+
+The ClickHouse PVC is deleted by `kubectl delete -k` only if it was created by
+the same kustomization. If it remains, delete it manually:
+
+```bash
+kubectl -n kubeco delete pvc clickhouse-data --ignore-not-found
+```
+
+## Security notes
+
+The demo manifest ships static ClickHouse credentials and no TLS. Before
+exposing kubeco or ClickHouse outside a trusted network:
+
+- change the `clickhouse-auth` Secret (both `password` and `dsn`);
+- terminate TLS in front of the kubeco Service;
+- restrict the NodePort / use an Ingress with authentication;
+- keep Prometheus and OpenCost on private Services.

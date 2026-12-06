@@ -1,0 +1,66 @@
+log_level: info
+
+server:
+  addr: ":8080"
+  currency: USD
+  read_timeout: 10s
+  write_timeout: 30s
+  idle_timeout: 60s
+  enable_cors: false
+
+clickhouse:
+  dsn: "clickhouse://kubeco:kubeco@localhost:9000/kubeco"
+  database: kubeco
+  batch_size: 5000
+  flush_interval: 5s
+  # Raw pod-level samples are used for pod/label drill-down. Keep this short.
+  raw_retention_days: 30
+  # Pre-aggregated namespace/workload rollups power the dashboards. Keep longer.
+  rollup_retention_days: 400
+
+collector:
+  interval: 60s
+  # OpenCost only computes recent allocation windows (~10 minutes), so use a
+  # small window. The demo manifest uses 1h with mock-opencost.
+  window: 5m
+  lookback: 2
+  currency: USD
+  # OpenCost aggregation: pod, namespace or workload.
+  # For millions of pods prefer namespace/workload and set store_raw: false.
+  aggregate: pod
+  store_raw: true
+  # Optional allowlist of pod labels to roll up for grouping/drill-down.
+  # Empty = every label except a built-in noisy-key denylist.
+  # label_keys: [team, app, cost-center]
+  # exclude_label_keys: [pod-template-hash, controller-revision-hash]
+  clusters:
+    - name: prod
+      cluster_id: prod
+      opencost_url: http://opencost.opencost.svc.cluster.local:9003
+      token: ""
+      timeout: 30s
+    - name: staging
+      cluster_id: staging
+      opencost_url: http://opencost-staging.opencost.svc.cluster.local:9003
+      token: ""
+      timeout: 30s
+
+alerts:
+  enabled: true
+  eval_interval: 5m
+  cooldown: 6h
+  warn_ratio: 0.8
+
+# Optional ArgoCD integration for workload actions. Prefer the token_file or
+# KUBECO_ARGOCD_TOKEN environment variable over committing a token here.
+# argocd:
+#   enabled: true
+#   url: https://argocd.example.com
+#   token: ""
+#   token_file: /var/run/secrets/argocd/token
+#   insecure: false
+#   timeout: 10s
+#   refresh_interval: 30s
+#   cluster_map:
+#     kubeco: in-cluster
+#     prod: https://kubernetes.default.svc

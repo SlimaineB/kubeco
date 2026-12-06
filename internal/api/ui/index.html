@@ -1,0 +1,899 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>kubeco — Kubernetes spend clarity</title>
+  <script>
+    (function () {
+      try {
+        var theme = localStorage.getItem("kubeco-theme");
+        if (!theme) {
+          theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        }
+        document.documentElement.setAttribute("data-theme", theme);
+      } catch (err) {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314b8a6'/%3E%3Cpath d='M8 21l4-10 4 7 3-4 5 7' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true"></div>
+  <div class="eco-watermark" aria-hidden="true">
+    <svg class="wm-leaf" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M52 12C30 12 14 24 14 42c0 6 4 10 10 10 18 0 28-16 28-40z"/><path d="M22 46c6-10 14-16 24-20"/></svg>
+    <svg class="wm-water" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M32 8C24 20 16 29 16 39a16 16 0 0 0 32 0c0-10-8-19-16-31z"/><path d="M24 41c0 5 3 8 8 8"/></svg>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22l5-12 5 9 4-5 6 8"/></svg>
+      </span>
+      <span class="brand-name">kubeco</span>
+      <span class="brand-tag">cost × carbon</span>
+    </div>
+    <div class="topbar-right">
+      <button class="theme-toggle" id="theme-toggle" type="button" title="Switch light / dark" aria-label="Switch light or dark theme">
+        <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+      <span class="live-pill" id="live-pill"><i></i><span id="live-label">live</span></span>
+      <span class="version" id="version">dev</span>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="hero">
+      <div class="hero-heading">
+        <p class="eyebrow">kubernetes spend × footprint</p>
+        <h1>Spend <span>clarity</span></h1>
+        <p class="lede">Aggregated from OpenCost across every cluster, stored in ClickHouse, sliced by namespace, workload or any pod label — with the waste and carbon footprint attached.</p>
+      </div>
+      <div class="hero-actions">
+        <div class="segmented" id="window-tabs" role="tablist" aria-label="Time window">
+          <button data-window="1h" role="tab">1h</button>
+          <button data-window="6h" role="tab">6h</button>
+          <button data-window="24h" role="tab" class="on" aria-selected="true">24h</button>
+          <button data-window="7d" role="tab">7d</button>
+          <button data-window="30d" role="tab">30d</button>
+        </div>
+        <button class="ghost" id="refresh" type="button" title="Refresh now">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+          Refresh
+        </button>
+        <button class="ghost live-btn on" id="live" type="button" aria-pressed="true" title="Refresh every 30 seconds">
+          <span class="live-dot" aria-hidden="true"></span> Auto
+        </button>
+      </div>
+    </section>
+
+    <nav class="mainnav" id="mainnav" role="tablist" aria-label="Views">
+      <button data-view="overview" class="on" role="tab" aria-selected="true">Overview</button>
+      <button data-view="history" role="tab" aria-selected="false">History</button>
+      <button data-view="efficiency" role="tab" aria-selected="false">Waste</button>
+      <button data-view="eco" role="tab" aria-selected="false">Impact</button>
+      <button data-view="assets" role="tab" aria-selected="false">Assets</button>
+      <button data-view="savings" role="tab" aria-selected="false">Savings</button>
+      <button data-view="budgets" role="tab" aria-selected="false">Budgets</button>
+      <button data-view="config" role="tab" aria-selected="false">Settings</button>
+    </nav>
+
+    <div class="error" id="error" hidden></div>
+
+    <div class="drillbar" id="drillbar" hidden>
+      <div class="crumbs" id="crumbs"></div>
+      <button class="ghost" id="drill-reset" type="button">Reset drill-down</button>
+    </div>
+
+    <section class="filters">
+      <div class="field smart-field">
+        <span>Group by</span>
+        <div class="smart-control" id="smart-control">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></svg>
+          <input id="smart-input" type="text" role="combobox" placeholder="Search dimensions or labels…" aria-label="Group by dimension or pod label" aria-autocomplete="list" aria-expanded="false" aria-controls="smart-results" autocomplete="off" spellcheck="false">
+          <kbd class="smart-kbd" id="smart-kbd">Ctrl K</kbd>
+        </div>
+        <div class="smart-results" id="smart-results" role="listbox" aria-label="Group by suggestions" hidden></div>
+      </div>
+      <div class="field filter-field">
+        <span>Filters</span>
+        <div class="filter-bar">
+          <div class="filter-chips" id="filter-chips"><span class="filter-empty">No filters</span></div>
+          <button class="filter-add" id="filter-add" type="button">+ Add filter</button>
+        </div>
+      </div>
+      <label class="field">
+        <span>Cluster</span>
+        <select id="cluster"><option value="">All clusters</option></select>
+      </label>
+      <span class="updated" id="updated">waiting for data…</span>
+    </section>
+
+    <section class="view" data-view="overview" id="view-overview">
+
+    <section class="kpi-grid" aria-label="Key metrics">
+      <article class="kpi kpi-accent"><span class="kpi-label">Total spend</span><span class="kpi-value" data-kpi="total">—</span><span class="kpi-sub" data-kpi="total_sub">—</span></article>
+      <article class="kpi"><span class="kpi-label">CPU</span><span class="kpi-value" data-kpi="cpu">—</span><span class="kpi-sub" data-kpi="cpu_sub">compute</span></article>
+      <article class="kpi"><span class="kpi-label">Memory</span><span class="kpi-value" data-kpi="ram">—</span><span class="kpi-sub" data-kpi="ram_sub">working set</span></article>
+      <article class="kpi"><span class="kpi-label">Storage</span><span class="kpi-value" data-kpi="pv">—</span><span class="kpi-sub" data-kpi="pv_sub">persistent volumes</span></article>
+      <article class="kpi"><span class="kpi-label">Network</span><span class="kpi-value" data-kpi="network">—</span><span class="kpi-sub" data-kpi="network_sub">egress + LB</span></article>
+      <article class="kpi"><span class="kpi-label">Clusters</span><span class="kpi-value" data-kpi="clusters">—</span><span class="kpi-sub" data-kpi="clusters_sub">reporting</span></article>
+    </section>
+
+    <section class="panel chart-panel">
+      <div class="panel-head">
+        <div><span class="kicker">trend</span><h2>Spend over time</h2></div>
+        <span class="panel-meta" id="chart-meta">—</span>
+      </div>
+      <div class="chart-wrap"><canvas id="chart" aria-label="Cost over time chart"></canvas></div>
+    </section>
+
+    <section class="panel bubble-panel">
+      <div class="panel-head">
+        <div><span class="kicker">at a glance</span><h2>Biggest spend</h2></div>
+        <span class="panel-meta" id="overview-bubble-meta">—</span>
+      </div>
+      <div class="bubble-map" id="overview-bubbles" role="img" aria-label="Bubble map of biggest spend"></div>
+      <p class="bubble-note">Bubble size = spend · click a bubble to drill down</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div><span class="kicker" id="breakdown-kicker">breakdown</span><h2 id="breakdown-title">By namespace</h2></div>
+        <span class="panel-meta" id="breakdown-count">—</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th class="sortable" data-sort-table="breakdown" data-sort="name">Name</th>
+              <th class="num sortable" data-sort-table="breakdown" data-sort="totalCost">Total</th>
+              <th class="num sortable" data-sort-table="breakdown" data-sort="cpuCost">CPU</th>
+              <th class="num sortable" data-sort-table="breakdown" data-sort="ramCost">Memory</th>
+              <th class="num sortable" data-sort-table="breakdown" data-sort="pvCost">Storage</th>
+              <th class="num sortable" data-sort-table="breakdown" data-sort="networkCost">Network</th>
+              <th class="share-col">Share</th>
+            </tr>
+          </thead>
+          <tbody id="breakdown-body">
+            <tr><td colspan="7" class="empty">Loading costs…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="table-pager" id="breakdown-pager"></div>
+    </section>
+    </section>
+
+    <section class="view history-view" data-view="history" id="view-history" hidden>
+      <section class="history-head">
+        <div>
+          <p class="eyebrow">long view</p>
+          <h2>Trends, composition &amp; movement</h2>
+          <p class="lede">Read spend and footprint as a story: what grew, what shrank and which slice of the bill moved most.</p>
+        </div>
+        <div class="segmented" id="history-metric" role="tablist" aria-label="History metric">
+          <button data-metric="spend" role="tab" class="on" aria-selected="true">Spend</button>
+          <button data-metric="carbon" role="tab" aria-selected="false">Carbon</button>
+          <button data-metric="cpu" role="tab" aria-selected="false">CPU</button>
+          <button data-metric="ram" role="tab" aria-selected="false">Memory</button>
+        </div>
+      </section>
+
+      <section class="kpi-grid five">
+        <article class="kpi kpi-accent"><span class="kpi-label">Window total</span><span class="kpi-value" id="history-total">—</span><span class="kpi-sub" id="history-total-sub">selected metric</span></article>
+        <article class="kpi"><span class="kpi-label">Daily average</span><span class="kpi-value" id="history-avg">—</span><span class="kpi-sub">per day</span></article>
+        <article class="kpi"><span class="kpi-label">Peak bucket</span><span class="kpi-value" id="history-peak">—</span><span class="kpi-sub" id="history-peak-sub">busiest period</span></article>
+        <article class="kpi"><span class="kpi-label">Momentum</span><span class="kpi-value" id="history-change">—</span><span class="kpi-sub" id="history-change-sub">first vs last bucket</span></article>
+        <article class="kpi"><span class="kpi-label">30-day projection</span><span class="kpi-value" id="history-forecast">—</span><span class="kpi-sub">at current pace</span></article>
+      </section>
+
+      <div class="history-grid">
+        <section class="panel chart-panel history-chart-panel">
+          <div class="panel-head">
+            <div><span class="kicker">timeline</span><h2 id="history-chart-title">Spend over time</h2></div>
+            <span class="panel-meta" id="history-chart-meta">—</span>
+          </div>
+          <div class="history-legend" id="history-legend" role="group" aria-label="Toggle series"></div>
+          <div class="chart-wrap history-chart-wrap">
+            <canvas id="history-chart" tabindex="0" aria-label="Stacked history chart — use arrow keys to inspect buckets"></canvas>
+            <div class="chart-tooltip" id="history-tooltip" hidden></div>
+          </div>
+        </section>
+
+        <section class="panel donut-panel">
+          <div class="panel-head">
+            <div><span class="kicker">composition</span><h2>Share of total</h2></div>
+            <span class="panel-meta" id="history-donut-meta">—</span>
+          </div>
+          <div class="donut-wrap">
+            <canvas id="history-donut" aria-label="Composition donut chart"></canvas>
+            <div class="donut-center">
+              <span id="history-donut-total">—</span>
+              <small id="history-donut-label">spend</small>
+            </div>
+          </div>
+          <div class="donut-legend" id="history-donut-legend"></div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div><span class="kicker">movement</span><h2>Top movers</h2></div>
+          <span class="panel-meta" id="history-movers-meta">—</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th class="num">First half</th>
+                <th class="num">Second half</th>
+                <th class="num">Change</th>
+                <th>Trend</th>
+                <th class="share-col">Share</th>
+              </tr>
+            </thead>
+            <tbody id="history-movers-body">
+              <tr><td colspan="6" class="empty">Loading movement…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section class="view" data-view="efficiency" id="view-efficiency" hidden>
+      <section class="kpi-grid">
+        <article class="kpi kpi-accent"><span class="kpi-label">Total waste</span><span class="kpi-value" id="eff-waste">—</span><span class="kpi-sub" id="eff-total-sub">cost-weighted efficiency</span></article>
+        <article class="kpi"><span class="kpi-label">CPU efficiency</span><span class="kpi-value" id="eff-cpu">—</span><span class="kpi-sub">requests vs usage</span></article>
+        <article class="kpi"><span class="kpi-label">RAM efficiency</span><span class="kpi-value" id="eff-ram">—</span><span class="kpi-sub">requests vs usage</span></article>
+        <article class="kpi"><span class="kpi-label">Idle cost</span><span class="kpi-value" id="eff-idle">—</span><span class="kpi-sub">unused capacity</span></article>
+        <article class="kpi"><span class="kpi-label">Unallocated</span><span class="kpi-value" id="eff-unalloc">—</span><span class="kpi-sub">outside workloads</span></article>
+        <article class="kpi"><span class="kpi-label">Storage waste</span><span class="kpi-value" id="eff-pv-waste">—</span><span class="kpi-sub" id="eff-pv-waste-sub">unmounted PVCs · monthly</span></article>
+      </section>
+      <section class="panel bubble-panel">
+        <div class="panel-head">
+          <div><span class="kicker">at a glance</span><h2>Biggest waste</h2></div>
+          <span class="panel-meta" id="efficiency-bubble-meta">—</span>
+        </div>
+        <div class="bubble-map" id="efficiency-bubbles" role="img" aria-label="Bubble map of biggest waste"></div>
+        <p class="bubble-note">Bubble size = waste cost · click a bubble to drill down</p>
+      </section>
+      <section class="panel">
+        <div class="panel-head">
+          <div><span class="kicker">waste attribution</span><h2>Who wastes what</h2></div>
+          <span class="panel-meta" id="eff-count">—</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="sortable" data-sort-table="efficiency" data-sort="name">Name</th>
+                <th class="num sortable" data-sort-table="efficiency" data-sort="totalCost">Total</th>
+                <th class="num sortable" data-sort-table="efficiency" data-sort="wasteCost">Waste</th>
+                <th class="num sortable" data-sort-table="efficiency" data-sort="cpuRequestHours">CPU req</th>
+                <th class="num sortable" data-sort-table="efficiency" data-sort="cpuUsageHours">CPU used</th>
+                <th class="num sortable" data-sort-table="efficiency" data-sort="ramRequestHours">RAM req</th>
+                <th class="num sortable" data-sort-table="efficiency" data-sort="ramUsageHours">RAM used</th>
+                <th class="num sortable" data-sort-table="efficiency" data-sort="cpuEfficiency">CPU eff</th>
+                <th class="num sortable" data-sort-table="efficiency" data-sort="ramEfficiency">RAM eff</th>
+                <th class="share-col sortable" data-sort-table="efficiency" data-sort="totalEfficiency">Total eff</th>
+                <th class="action-col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="efficiency-body">
+              <tr><td colspan="11" class="empty">Loading waste attribution…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-pager" id="efficiency-pager"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head">
+          <div><span class="kicker">storage waste</span><h2>Unmounted persistent volumes</h2></div>
+          <span class="panel-meta" id="eff-pv-waste-meta">—</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Claim</th>
+                <th>Namespace</th>
+                <th>Volume</th>
+                <th>Class</th>
+                <th class="num">Capacity</th>
+                <th class="num">Monthly waste</th>
+              </tr>
+            </thead>
+            <tbody id="eff-pv-waste-body">
+              <tr><td colspan="6" class="empty">Loading unmounted volumes…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section class="view eco-view" data-view="eco" id="view-eco" hidden>
+      <section class="eco-hero">
+        <div>
+          <p class="eyebrow">économie × écologie</p>
+          <h2>Compute has a footprint.</h2>
+          <p class="lede">Estimated energy, carbon and water behind the CPU and memory your clusters actually consume.</p>
+        </div>
+        <div class="eco-glyphs" aria-hidden="true">
+          <svg class="glyph tree" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M32 56V34"/><path d="M32 34c-9 0-16-6-16-15 0-8 7-14 16-14s16 6 16 14c0 9-7 15-16 15z"/><path d="M32 22v12M24 28l8-6 8 6"/></svg>
+          <svg class="glyph leaf" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M52 12C30 12 14 24 14 42c0 6 4 10 10 10 18 0 28-16 28-40z"/><path d="M22 46c6-10 14-16 24-20"/></svg>
+          <svg class="glyph water" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M32 8C24 20 16 29 16 39a16 16 0 0 0 32 0c0-10-8-19-16-31z"/><path d="M24 41c0 5 3 8 8 8"/></svg>
+        </div>
+      </section>
+      <section class="kpi-grid four">
+        <article class="kpi kpi-accent"><span class="kpi-label">Carbon footprint</span><span class="kpi-value" id="eco-carbon">—</span><span class="kpi-sub">kg CO₂e · estimate</span></article>
+        <article class="kpi"><span class="kpi-label">Energy</span><span class="kpi-value" id="eco-energy">—</span><span class="kpi-sub">kWh consumed</span></article>
+        <article class="kpi"><span class="kpi-label">Water</span><span class="kpi-value" id="eco-water">—</span><span class="kpi-sub">litres · cooling estimate</span></article>
+        <article class="kpi"><span class="kpi-label">Trees</span><span class="kpi-value" id="eco-trees">—</span><span class="kpi-sub">tree-years to absorb</span></article>
+      </section>
+      <section class="panel bubble-panel">
+        <div class="panel-head">
+          <div><span class="kicker">at a glance</span><h2>Biggest carbon footprint</h2></div>
+          <span class="panel-meta" id="eco-bubble-meta">—</span>
+        </div>
+        <div class="bubble-map" id="eco-bubbles" role="img" aria-label="Bubble map of biggest carbon footprint"></div>
+        <p class="bubble-note">Bubble size = estimated CO₂e · click a bubble to drill down</p>
+      </section>
+      <section class="panel">
+        <div class="panel-head">
+          <div><span class="kicker">impact attribution</span><h2>Who emits what</h2></div>
+          <span class="panel-meta" id="eco-count">—</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="sortable" data-sort-table="eco" data-sort="name">Name</th>
+                <th class="num sortable" data-sort-table="eco" data-sort="totalCost">Spend</th>
+                <th class="num sortable" data-sort-table="eco" data-sort="cpuUsageHours">CPU hours</th>
+                <th class="num sortable" data-sort-table="eco" data-sort="energyKwh">Energy</th>
+                <th class="num sortable" data-sort-table="eco" data-sort="carbonKg">CO₂e</th>
+                <th class="num sortable" data-sort-table="eco" data-sort="waterLiters">Water</th>
+                <th class="share-col sortable" data-sort-table="eco" data-sort="treeYears">Trees</th>
+              </tr>
+            </thead>
+            <tbody id="eco-body">
+              <tr><td colspan="7" class="empty">Loading impact…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-pager" id="eco-pager"></div>
+      </section>
+      <p class="eco-note">Estimates assume 0.03 kWh per CPU core-hour, 0.005 kWh per GB-hour of RAM, 400 gCO₂e/kWh and 1.8 L/kWh. Directional only — not certified carbon accounting.</p>
+    </section>
+
+    <section class="view" data-view="assets" id="view-assets" hidden>
+      <nav class="subnav" id="assets-subnav" role="tablist" aria-label="Asset type">
+        <button data-asset-tab="nodes" class="on" role="tab" aria-selected="true">Nodes</button>
+        <button data-asset-tab="pvs" role="tab" aria-selected="false">Persistent volumes</button>
+      </nav>
+
+      <div data-asset-panel="nodes">
+        <section class="kpi-grid">
+          <article class="kpi kpi-accent"><span class="kpi-label">Nodes</span><span class="kpi-value" id="assets-count">—</span><span class="kpi-sub">reporting</span></article>
+          <article class="kpi"><span class="kpi-label">Node spend</span><span class="kpi-value" id="assets-cost">—</span><span class="kpi-sub">window total</span></article>
+          <article class="kpi"><span class="kpi-label">Pods</span><span class="kpi-value" id="assets-pods">—</span><span class="kpi-sub">scheduled</span></article>
+        </section>
+        <section class="panel bubble-panel">
+          <div class="panel-head">
+            <div><span class="kicker">at a glance</span><h2>Biggest nodes</h2></div>
+            <span class="panel-meta" id="assets-bubble-meta">—</span>
+          </div>
+          <div class="bubble-map" id="assets-bubbles" role="img" aria-label="Bubble map of biggest nodes"></div>
+          <p class="bubble-note">Bubble size = node spend</p>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <div><span class="kicker">assets</span><h2>Nodes</h2></div>
+            <span class="panel-meta" id="assets-meta">—</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="sortable" data-sort-table="assets" data-sort="name">Node</th>
+                  <th class="sortable" data-sort-table="assets" data-sort="cluster">Cluster</th>
+                  <th class="num sortable" data-sort-table="assets" data-sort="podCount">Pods</th>
+                  <th class="num sortable" data-sort-table="assets" data-sort="totalCost">Total</th>
+                  <th class="num sortable" data-sort-table="assets" data-sort="cpuCost">CPU</th>
+                  <th class="num sortable" data-sort-table="assets" data-sort="ramCost">RAM</th>
+                  <th class="num sortable" data-sort-table="assets" data-sort="cpuEfficiency">CPU eff</th>
+                  <th class="share-col sortable" data-sort-table="assets" data-sort="ramEfficiency">RAM eff</th>
+                </tr>
+              </thead>
+              <tbody id="assets-body">
+                <tr><td colspan="8" class="empty">Loading nodes…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="table-pager" id="assets-pager"></div>
+        </section>
+      </div>
+
+      <div data-asset-panel="pvs" hidden>
+        <section class="kpi-grid">
+          <article class="kpi kpi-accent"><span class="kpi-label">Volumes</span><span class="kpi-value" id="pvs-count">—</span><span class="kpi-sub">claims reporting</span></article>
+          <article class="kpi"><span class="kpi-label">Storage spend</span><span class="kpi-value" id="pvs-cost">—</span><span class="kpi-sub">window total</span></article>
+          <article class="kpi"><span class="kpi-label">Provisioned</span><span class="kpi-value" id="pvs-capacity">—</span><span class="kpi-sub">sum of claims</span></article>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <div><span class="kicker">storage</span><h2>Persistent volumes</h2></div>
+            <span class="panel-meta" id="pvs-meta">—</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="sortable" data-sort-table="pvs" data-sort="claimName">Claim</th>
+                  <th class="sortable" data-sort-table="pvs" data-sort="namespace">Namespace</th>
+                  <th class="sortable" data-sort-table="pvs" data-sort="name">Volume</th>
+                  <th class="sortable" data-sort-table="pvs" data-sort="cluster">Cluster</th>
+                  <th class="sortable" data-sort-table="pvs" data-sort="storageClass">Class</th>
+                  <th class="num sortable" data-sort-table="pvs" data-sort="podCount">Pods</th>
+                  <th class="num sortable" data-sort-table="pvs" data-sort="capacityBytes">Capacity</th>
+                  <th class="num sortable" data-sort-table="pvs" data-sort="cost">Cost</th>
+                </tr>
+              </thead>
+              <tbody id="pvs-body">
+                <tr><td colspan="8" class="empty">Loading persistent volumes…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="table-pager" id="pvs-pager"></div>
+        </section>
+      </div>
+    </section>
+
+    <section class="view" data-view="savings" id="view-savings" hidden>
+      <section class="kpi-grid">
+        <article class="kpi kpi-accent"><span class="kpi-label">Monthly potential</span><span class="kpi-value" id="savings-total">—</span><span class="kpi-sub">rightsizing + abandoned</span></article>
+        <article class="kpi"><span class="kpi-label">Idle capacity</span><span class="kpi-value" id="savings-idle">—</span><span class="kpi-sub">monthly equivalent</span></article>
+        <article class="kpi"><span class="kpi-label">Window cost</span><span class="kpi-value" id="savings-cost">—</span><span class="kpi-sub" id="savings-window">—</span></article>
+        <article class="kpi"><span class="kpi-label">Storage savings</span><span class="kpi-value" id="savings-pv">—</span><span class="kpi-sub">unmounted PVCs · monthly</span></article>
+      </section>
+      <section class="panel bubble-panel">
+        <div class="panel-head">
+          <div><span class="kicker">at a glance</span><h2>Biggest savings</h2></div>
+          <span class="panel-meta" id="savings-bubble-meta">—</span>
+        </div>
+        <div class="bubble-map" id="savings-bubbles" role="img" aria-label="Bubble map of biggest savings"></div>
+        <p class="bubble-note">Bubble size = monthly savings · click a bubble to inspect</p>
+      </section>
+      <section class="panel">
+        <div class="panel-head">
+          <div><span class="kicker">savings</span><h2>Recommendations</h2></div>
+          <span class="panel-meta" id="savings-count">—</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="sortable" data-sort-table="savings" data-sort="name">Workload</th>
+                <th>Type</th>
+                <th class="num sortable" data-sort-table="savings" data-sort="currentCpuCores">CPU now</th>
+                <th class="num sortable" data-sort-table="savings" data-sort="usageCpuCores">CPU usage</th>
+                <th class="num sortable" data-sort-table="savings" data-sort="currentRamBytes">RAM now</th>
+                <th class="num sortable" data-sort-table="savings" data-sort="usageRamBytes">RAM usage</th>
+                <th class="num sortable" data-sort-table="savings" data-sort="windowCost">Window cost</th>
+                <th class="share-col sortable" data-sort-table="savings" data-sort="monthlySavings">Monthly savings</th>
+                <th class="action-col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="savings-body">
+              <tr><td colspan="9" class="empty">Loading recommendations…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-pager" id="savings-pager"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head">
+          <div><span class="kicker">storage savings</span><h2>Unmounted persistent volumes</h2></div>
+          <span class="panel-meta" id="savings-pv-meta">—</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Claim</th>
+                <th>Namespace</th>
+                <th>Class</th>
+                <th class="num">Capacity</th>
+                <th class="num">Monthly savings</th>
+              </tr>
+            </thead>
+            <tbody id="savings-pv-body">
+              <tr><td colspan="5" class="empty">Loading unmounted volumes…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head">
+          <div><span class="kicker">commitments</span><h2>Savings plans</h2></div>
+          <span class="panel-meta" id="savings-commitments-meta">—</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Plan</th>
+                <th>Provider</th>
+                <th>Scope</th>
+                <th class="num">Discount</th>
+                <th>Validity</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="savings-commitments-body">
+              <tr><td colspan="6" class="empty">No savings plans configured. Add one in Config → Savings plans.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section class="view" data-view="budgets" id="view-budgets" hidden>
+    <div class="lower-grid">
+      <section class="panel">
+        <div class="panel-head">
+          <div><span class="kicker">guardrails</span><h2>Budgets</h2></div>
+          <span class="panel-meta" id="budget-count">—</span>
+        </div>
+        <form class="budget-form" id="budget-form">
+          <div class="bf-row">
+            <input id="b-name" name="name" placeholder="Budget name" required>
+            <input id="b-amount" name="amount" type="number" min="0" step="0.01" placeholder="Amount" required>
+          </div>
+          <div class="bf-row">
+            <select id="b-scope" name="scopeType">
+              <option value="global">Global</option>
+              <option value="cluster">Cluster</option>
+              <option value="namespace">Namespace</option>
+              <option value="workload">Workload</option>
+              <option value="label">Label</option>
+            </select>
+            <input id="b-scope-value" name="scopeValue" placeholder="scope value" disabled>
+            <select id="b-period" name="period">
+              <option value="monthly">Monthly</option>
+              <option value="daily">Daily</option>
+              <option value="rolling30d">Rolling 30d</option>
+            </select>
+          </div>
+          <div class="bf-row">
+            <input id="b-currency" name="currency" value="USD" maxlength="8" aria-label="Currency">
+            <input id="b-warn" name="warnRatio" type="number" min="0.1" max="1" step="0.05" value="0.8" aria-label="Warning ratio">
+            <button class="primary" type="submit">Save budget</button>
+          </div>
+        </form>
+        <div class="list" id="budget-list"><div class="empty">No budgets yet.</div></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div><span class="kicker">signals</span><h2>Alerts</h2></div>
+          <span class="panel-meta" id="alert-count">—</span>
+        </div>
+        <div class="list" id="alert-list"><div class="empty">No alerts fired.</div></div>
+      </section>
+    </div>
+    </section>
+
+    <section class="view config-view" data-view="config" id="view-config" hidden>
+      <section class="labels-head">
+        <div>
+          <p class="eyebrow">settings</p>
+          <h2>Settings</h2>
+          <p class="lede">Manage attribution, exclusions, savings assumptions, operating schedules and integrations. Label rules rewrite new scrapes; exclusions apply at query time; savings plans discount eligible spend on new scrapes and recent lookback windows. Historical rows are not rewritten.</p>
+        </div>
+        <div class="labels-actions">
+          <span class="save-status" id="labels-status">No unsaved changes</span>
+          <button class="primary" id="labels-save" type="button">Save configuration</button>
+        </div>
+      </section>
+
+      <nav class="subnav" id="config-subnav" role="tablist" aria-label="Configuration sections">
+        <button data-config-tab="labels" class="on" role="tab" aria-selected="true">Labels &amp; aliases</button>
+        <button data-config-tab="exclusions" role="tab" aria-selected="false">Exclusions</button>
+        <button data-config-tab="savings" role="tab" aria-selected="false">Savings plans</button>
+        <button data-config-tab="schedules" role="tab" aria-selected="false">Schedules</button>
+        <button data-config-tab="argocd" role="tab" aria-selected="false">ArgoCD</button>
+      </nav>
+      <datalist id="label-key-list"></datalist>
+
+      <div data-config-panel="labels">
+        <div class="labels-grid labels-grid-two">
+          <section class="panel">
+            <div class="panel-head">
+              <div><span class="kicker">discovered</span><h2>Label keys</h2></div>
+              <span class="panel-meta" id="labels-count">—</span>
+            </div>
+            <p class="settings-note">Hide keys you never want to group or filter by. Merged source keys are replaced by their canonical key.</p>
+            <div class="table-wrap">
+              <table class="data-table labels-table">
+                <thead><tr><th>Key</th><th class="num">Pods</th><th class="num">Cost</th><th>Visibility</th></tr></thead>
+                <tbody id="labels-body"><tr><td colspan="4" class="empty">Loading labels…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <div><span class="kicker">aliases</span><h2>Merge keys</h2></div>
+              <span class="panel-meta" id="aliases-count">—</span>
+            </div>
+            <form class="alias-form" id="alias-form">
+              <div class="alias-row">
+                <label>Canonical key<input id="alias-canonical" list="label-key-list" placeholder="team" required></label>
+                <label>Source keys<input id="alias-sources" list="label-key-list" placeholder="owner, squad" required></label>
+                <button class="primary" type="submit">Add</button>
+              </div>
+              <p class="settings-note">First non-empty source wins. Source keys are hidden and replaced by the canonical key.</p>
+            </form>
+            <div class="alias-list" id="alias-list"><div class="empty">No merged keys yet.</div></div>
+          </section>
+        </div>
+      </div>
+
+      <div data-config-panel="exclusions" hidden>
+        <section class="panel labels-exclusions">
+          <div class="panel-head">
+            <div><span class="kicker">scope</span><h2>Exclusions</h2></div>
+            <span class="panel-meta" id="exclusions-count">—</span>
+          </div>
+          <form class="exclusion-form" id="exclusion-form">
+            <div class="exclusion-row">
+              <label>Dimension<select id="exclusion-field">
+                <option value="cluster">Cluster</option>
+                <option value="namespace">Namespace</option>
+                <option value="workload">Workload</option>
+                <option value="pod">Pod</option>
+                <option value="node">Node</option>
+                <option value="label">Label value</option>
+              </select></label>
+              <label id="exclusion-key-wrap" hidden>Label key<input id="exclusion-key" list="label-key-list" placeholder="team"></label>
+              <label>Values<input id="exclusion-values" placeholder="value1, value2" required></label>
+              <button class="primary" type="submit">Add</button>
+            </div>
+            <p class="settings-note">Excluded values disappear from totals, history, breakdowns, filters and label suggestions. Label values use <code>label:key</code> rules.</p>
+          </form>
+          <div class="exclusion-list" id="exclusion-list"><div class="empty">No exclusions configured.</div></div>
+        </section>
+      </div>
+
+      <div data-config-panel="savings" hidden>
+        <div class="labels-grid labels-grid-two">
+          <section class="panel">
+            <div class="panel-head">
+              <div><span class="kicker">calculator</span><h2>Savings assumptions</h2></div>
+              <span class="panel-meta" id="savings-assumptions-meta">—</span>
+            </div>
+            <form class="savings-form" id="savings-assumptions-form">
+              <div class="savings-fields">
+                <label>Target headroom (%)<input id="savings-headroom" type="number" min="0" max="1000" step="1"></label>
+                <label>Rightsizing deadband (%)<input id="savings-deadband" type="number" min="0" max="100" step="1"></label>
+                <label>Abandoned CPU threshold (cores)<input id="savings-abandoned-cpu" type="number" min="0" step="0.001"></label>
+                <label>Abandoned RAM threshold (MB)<input id="savings-abandoned-ram" type="number" min="0" step="1"></label>
+                <label>Monthly hours<input id="savings-monthly-hours" type="number" min="1" max="744" step="0.01"></label>
+                <label>Minimum monthly savings ($)<input id="savings-min-monthly" type="number" min="0" step="0.01"></label>
+              </div>
+              <p class="settings-note">Target = usage × (1 + headroom). A resize is recommended only when requests exceed target × (1 + deadband). Abandoned workloads use the CPU and RAM thresholds.</p>
+              <label class="check-row"><input id="savings-use-hours" type="checkbox"> Derive monthly hours from operating days/hours</label>
+              <div class="schedule-editor" id="savings-schedule-editor">
+                <div class="day-picker" id="savings-days">
+                  <button type="button" data-day="1">Mon</button>
+                  <button type="button" data-day="2">Tue</button>
+                  <button type="button" data-day="3">Wed</button>
+                  <button type="button" data-day="4">Thu</button>
+                  <button type="button" data-day="5">Fri</button>
+                  <button type="button" data-day="6">Sat</button>
+                  <button type="button" data-day="7">Sun</button>
+                </div>
+                <div class="schedule-times">
+                  <label>Start<input id="savings-operating-start" type="time"></label>
+                  <label>End<input id="savings-operating-end" type="time"></label>
+                  <label>Timezone<input id="savings-operating-timezone" placeholder="Europe/Paris"></label>
+                </div>
+                <p class="settings-note" id="savings-hours-preview">—</p>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <div><span class="kicker">commitments</span><h2>Savings plans</h2></div>
+              <span class="panel-meta" id="commitments-count">—</span>
+            </div>
+            <form class="commitment-form" id="commitment-form">
+              <div class="commitment-row">
+                <label>Name<input id="commitment-name" placeholder="AWS compute plan" required></label>
+                <label>Provider<select id="commitment-provider">
+                  <option value="aws">AWS</option>
+                  <option value="gcp">GCP</option>
+                  <option value="azure">Azure</option>
+                  <option value="custom">Custom</option>
+                </select></label>
+                <label>Scope<select id="commitment-scope">
+                  <option value="global">Global</option>
+                  <option value="cluster">Cluster</option>
+                  <option value="namespace">Namespace</option>
+                  <option value="workload">Workload</option>
+                  <option value="node">Node</option>
+                  <option value="label">Label</option>
+                </select></label>
+                <label>Value<input id="commitment-scope-value" placeholder="prod or team=platform"></label>
+                <label>Discount %<input id="commitment-discount" type="number" min="0" max="100" step="0.01" required></label>
+                <label>Start<input id="commitment-start" type="date"></label>
+                <label>End<input id="commitment-end" type="date"></label>
+                <button class="primary" type="submit">Add</button>
+              </div>
+              <p class="settings-note">Discounts apply to matching spend on new scrapes, including the recent lookback, and to node/PV assets. Label scopes use <code>key=value</code>. The first active match wins.</p>
+            </form>
+            <div class="commitment-list" id="commitment-list"><div class="empty">No savings plans yet — add one above.</div></div>
+          </section>
+        </div>
+      </div>
+
+      <div data-config-panel="schedules" hidden>
+        <section class="panel labels-schedules">
+          <div class="panel-head">
+            <div><span class="kicker">automation</span><h2>Workload schedules</h2></div>
+            <span class="panel-meta" id="schedules-count">—</span>
+          </div>
+          <form class="schedule-form" id="schedule-form">
+            <input id="schedule-id" type="hidden">
+            <div class="schedule-row">
+              <label>Cluster<input id="schedule-cluster" placeholder="k3s" required></label>
+              <label>Namespace<input id="schedule-namespace" placeholder="apps" required></label>
+              <label>Workload<input id="schedule-workload" placeholder="web" required></label>
+              <label>Kind<select id="schedule-kind">
+                <option value="Deployment">Deployment</option>
+                <option value="StatefulSet">StatefulSet</option>
+                <option value="Rollout">Rollout</option>
+              </select></label>
+              <label>Replicas when active<input id="schedule-replicas" type="number" min="1" max="1000" step="1" value="1"></label>
+            </div>
+            <div class="schedule-row">
+              <label>Start<input id="schedule-start" type="time" value="09:00" required></label>
+              <label>End<input id="schedule-end" type="time" value="18:00" required></label>
+              <label>Timezone<input id="schedule-timezone" value="UTC" placeholder="Europe/Paris" required></label>
+              <label class="check-row"><input id="schedule-enabled" type="checkbox" checked> Enabled</label>
+              <label class="check-row"><input id="schedule-scale-zero" type="checkbox" checked> Scale to 0 outside hours</label>
+            </div>
+            <div class="schedule-bottom">
+              <div class="day-picker" id="schedule-days">
+                <button type="button" data-day="1">Mon</button>
+                <button type="button" data-day="2">Tue</button>
+                <button type="button" data-day="3">Wed</button>
+                <button type="button" data-day="4">Thu</button>
+                <button type="button" data-day="5">Fri</button>
+                <button type="button" data-day="6">Sat</button>
+                <button type="button" data-day="7">Sun</button>
+              </div>
+              <div class="schedule-actions">
+                <button class="ghost mini" id="schedule-reset" type="button">Clear</button>
+                <button class="primary" type="submit">Save schedule</button>
+              </div>
+            </div>
+            <p class="settings-note">ArgoCD applies the desired replica count every minute. Keep the manifest in sync: automated sync/self-heal can revert live patches. Schedules save immediately.</p>
+          </form>
+          <div class="schedule-list" id="schedule-list"><div class="empty">No workload schedules configured.</div></div>
+        </section>
+      </div>
+      <div data-config-panel="argocd" hidden>
+        <div class="labels-grid labels-grid-two admin-grid">
+          <section class="panel">
+            <div class="panel-head">
+              <div><span class="kicker">integration</span><h2>ArgoCD</h2></div>
+              <div class="admin-head-status">
+                <span class="save-status" id="admin-status">No unsaved changes</span>
+                <span class="panel-meta" id="argo-status">—</span>
+              </div>
+            </div>
+            <form class="argo-form" id="argo-form">
+              <div class="admin-checks">
+                <label class="check-row"><input id="argo-enabled" type="checkbox"> Enable ArgoCD actions and schedules</label>
+                <label class="check-row"><input id="argo-insecure" type="checkbox"> Skip TLS certificate verification</label>
+              </div>
+              <label>ArgoCD URL<input id="argo-url" placeholder="https://argocd.example.com" autocomplete="off"></label>
+              <label>API token<input id="argo-token" type="password" placeholder="Leave blank to keep the current token" autocomplete="new-password"></label>
+              <div class="admin-row">
+                <label>Timeout (seconds)<input id="argo-timeout" type="number" min="1" max="120" step="1" value="10"></label>
+                <label>Refresh interval (seconds)<input id="argo-refresh" type="number" min="5" max="600" step="1" value="30"></label>
+              </div>
+              <label>Cluster map<textarea id="argo-cluster-map" rows="4" placeholder="kubeco=argo-cluster-name"></textarea></label>
+              <p class="settings-note">One <code>kubeco-cluster=argo-destination</code> mapping per line. Used to resolve workloads across clusters.</p>
+              <div class="admin-actions">
+                <button class="ghost" id="argo-test" type="button">Test connection</button>
+                <button class="ghost" id="argo-reset" type="button">Reset to environment</button>
+                <button class="primary" type="submit">Save integration</button>
+              </div>
+              <div class="admin-result" id="argo-result" hidden></div>
+              <p class="settings-note" id="argo-source-note">Token values are stored in ClickHouse when entered and are never returned by the API. Saving reloads the ArgoCD resolver live.</p>
+            </form>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <div><span class="kicker">deployment</span><h2>Runtime</h2></div>
+              <span class="panel-meta" id="admin-generated">—</span>
+            </div>
+            <div class="admin-overview" id="admin-overview"><div class="empty">Loading runtime status…</div></div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <span>kubeco · economy × ecology for Kubernetes</span>
+      <span>OpenCost → ClickHouse → kubeco</span>
+    </footer>
+  </main>
+
+  <div class="filter-palette" id="filter-palette" hidden>
+    <div class="filter-backdrop" data-filter-close></div>
+    <div class="filter-panel" role="dialog" aria-modal="true" aria-label="Add filter">
+      <div class="filter-head">
+        <button class="filter-back" id="filter-back" type="button" hidden aria-label="Back">←</button>
+        <input id="filter-input" type="text" role="combobox" placeholder="Filter by field or label…" aria-label="Filter field or value" aria-autocomplete="list" aria-expanded="false" aria-controls="filter-results" autocomplete="off" spellcheck="false">
+        <kbd>esc</kbd>
+      </div>
+      <div class="filter-hint" id="filter-hint">Choose a field to filter</div>
+      <div class="filter-results" id="filter-results" role="listbox" aria-label="Filter suggestions"></div>
+      <div class="filter-foot">
+        <button class="filter-more" id="filter-more" type="button" hidden>Load more</button>
+        <span><kbd>↑↓</kbd> navigate <kbd>↵</kbd> select <kbd>esc</kbd> close</span>
+      </div>
+    </div>
+  </div>
+
+
+  <div class="action-modal" id="action-modal" hidden>
+    <div class="action-backdrop" data-action-close></div>
+    <div class="action-panel" role="dialog" aria-modal="true" aria-labelledby="action-title">
+      <div class="action-head">
+        <div>
+          <p class="eyebrow">workload action</p>
+          <h2 id="action-title">—</h2>
+          <p class="action-sub" id="action-sub">—</p>
+        </div>
+        <button class="ghost mini" id="action-close" type="button">Close</button>
+      </div>
+      <div class="action-body">
+        <div class="action-status" id="action-status">Resolving ArgoCD…</div>
+        <div class="action-link-row" id="action-links" hidden></div>
+        <div class="action-warning" id="action-warning" hidden></div>
+        <div class="action-schedule" id="action-schedule" hidden></div>
+        <div class="action-current" id="action-current" hidden></div>
+        <div class="action-grid">
+          <section class="action-section" id="action-scale-section" hidden>
+            <h3>Scale to zero</h3>
+            <p class="settings-note" id="action-scale-note">—</p>
+            <button class="danger" id="action-scale" type="button">Scale to 0</button>
+          </section>
+          <section class="action-section" id="action-rightsize-section" hidden>
+            <h3>Rightsize requests</h3>
+            <p class="settings-note">Targets are distributed proportionally across containers. Adjust before applying.</p>
+            <div class="action-fields">
+              <label>CPU (cores)<input id="action-cpu" type="number" min="0.001" step="0.001"></label>
+              <label>RAM (MiB)<input id="action-ram" type="number" min="1" step="1"></label>
+            </div>
+            <button class="primary" id="action-rightsize" type="button">Apply requests</button>
+          </section>
+        </div>
+        <div class="action-result" id="action-result" hidden></div>
+      </div>
+    </div>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

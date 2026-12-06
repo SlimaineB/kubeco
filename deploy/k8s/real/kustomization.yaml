@@ -1,0 +1,63 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kubeco
+resources:
+  - ../base
+patches:
+  - target:
+      kind: Deployment
+      name: mock-opencost
+    patch: |
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mock-opencost
+        namespace: kubeco
+  - target:
+      kind: Service
+      name: mock-opencost
+    patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: mock-opencost
+        namespace: kubeco
+  - target:
+      kind: ConfigMap
+      name: kubeco-config
+    patch: |
+      - op: replace
+        path: /data/config.yaml
+        value: |
+          log_level: info
+
+          server:
+            addr: ":8080"
+            currency: USD
+            enable_cors: true
+
+          clickhouse:
+            database: kubeco
+            raw_retention_days: 30
+            rollup_retention_days: 400
+
+          collector:
+            interval: 30s
+            window: 5m
+            lookback: 2
+            currency: USD
+            aggregate: pod
+            store_raw: true
+            clusters:
+              - name: k3s
+                cluster_id: k3s
+                opencost_url: http://opencost.opencost.svc.cluster.local:9003
+                timeout: 30s
+
+          alerts:
+            enabled: true
+            eval_interval: 1m
+            cooldown: 10m
+            warn_ratio: 0.8

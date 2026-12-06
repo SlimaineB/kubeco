@@ -1,0 +1,24 @@
+opencost:
+  prometheus:
+    internal:
+      namespaceName: prometheus-system
+      serviceName: prometheus-server
+      port: 80
+  exporter:
+    defaultClusterId: k3s
+  ui:
+    enabled: true
+  customPricing:
+    enabled: true
+    provider: custom
+    costModel:
+      description: On-prem pricing (GCP us-central1 defaults)
+      CPU: "0.031611"
+      spotCPU: "0.006655"
+      RAM: "0.004237"
+      spotRAM: "0.000892"
+      GPU: "0.95"
+      storage: "0.00005479452"
+      zoneNetworkEgress: "0.01"
+      regionNetworkEgress: "0.01"
+      internetNetworkEgress: "0.12"
