@@ -17,6 +17,7 @@
     historyHidden: {},
     historyData: null,
     bubbles: {},
+    bubbleModes: {},
     labelSettings: { hidden: [], aliases: [] },
     exclusionSettings: { rules: [] },
     savingsSettings: {
@@ -36,6 +37,7 @@
     schedules: [],
     argoSettings: null,
     adminOverview: null,
+    auditItems: [],
     adminDirty: false,
     allLabelKeys: [],
     labelsDirty: false,
@@ -49,6 +51,8 @@
   let lastSavingsRows = [];
   let actionState = null;
   let actionRequest = 0;
+  let historyRequest = 0;
+  let deliveryByScope = new Map();
   let lastEcoRows = [];
   let smartOpen = false;
   let smartQuery = "";
@@ -103,6 +107,7 @@
   const $ = function (id) { return document.getElementById(id); };
 
   const THEME_KEY = "kubeco-theme";
+  const FILTERS_COLLAPSED_KEY = "kubeco-filters-collapsed";
 
   function currentTheme() {
     return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
@@ -425,6 +430,39 @@
     updateSmartActive();
   }
 
+  function filtersSummaryHTML() {
+    const clusterSelect = $("cluster");
+    const clusterText = clusterSelect && clusterSelect.value ? (clusterSelect.options[clusterSelect.selectedIndex]?.textContent || clusterSelect.value) : "All clusters";
+    const filterCount = state.filters.length;
+    return '<span class="filters-summary-item"><b>Group</b> ' + esc(groupDisplay(state.groupBy)) + '</span>' +
+      '<span class="filters-summary-item"><b>Filters</b> ' + (filterCount ? filterCount + " active" : "none") + '</span>' +
+      '<span class="filters-summary-item"><b>Cluster</b> ' + esc(clusterText) + '</span>';
+  }
+
+  function setFiltersCollapsed(collapsed) {
+    const section = document.querySelector(".filters");
+    const button = $("filters-toggle");
+    const summary = $("filters-summary");
+    if (!section || !button || !summary) return;
+    section.classList.toggle("collapsed", collapsed);
+    button.textContent = collapsed ? "Show filters" : "Hide filters";
+    button.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    summary.hidden = !collapsed;
+    if (collapsed) summary.innerHTML = filtersSummaryHTML();
+    try { localStorage.setItem(FILTERS_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch (err) { /* ignore */ }
+  }
+
+  function bindFiltersToggle() {
+    const button = $("filters-toggle");
+    if (!button) return;
+    let collapsed = false;
+    try { collapsed = localStorage.getItem(FILTERS_COLLAPSED_KEY) === "1"; } catch (err) { /* ignore */ }
+    button.addEventListener("click", function () {
+      setFiltersCollapsed(!document.querySelector(".filters").classList.contains("collapsed"));
+    });
+    setFiltersCollapsed(collapsed);
+  }
+
   function bindSmartSearch() {
     const input = $("smart-input");
     const list = $("smart-results");
@@ -497,6 +535,7 @@
       const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
       if ((event.metaKey || event.ctrlKey) && String(event.key).toLowerCase() === "k") {
         event.preventDefault();
+        setFiltersCollapsed(false);
         input.focus();
         input.select();
         openSmart();
@@ -504,6 +543,7 @@
       }
       if (!typing && event.key === "/") {
         event.preventDefault();
+        setFiltersCollapsed(false);
         input.focus();
         openSmart();
       }
@@ -1088,13 +1128,32 @@
     }).filter(function (item) { return Number.isFinite(item.value) && item.value > 0; });
 
     if (meta) meta.textContent = items.length ? items.length + " shown · " + config.metricLabel : "—";
-    container.classList.toggle("bubble-static", !config.onClick);
+    const mode = state.bubbleModes[containerId] || "bubbles";
+    container.classList.toggle("list-mode", mode === "list");
+    syncBubbleToggle(containerId, mode);
     if (!items.length) {
       container.innerHTML = '<div class="bubble-empty">No data for this window.</div>';
       container.onclick = null;
       return;
     }
+    if (mode === "list") {
+      container.innerHTML = '<div class="bubble-list">' + items.map(function (item, index) {
+        const title = item.label + " · " + config.format(item.value) + (item.sub ? " · " + item.sub : "");
+        return '<button class="bubble-list-item" type="button" data-bubble-index="' + index + '"' + (config.onClick ? "" : " disabled") + ' title="' + esc(title) + '">' +
+          '<span class="bubble-list-main"><span class="bubble-list-name">' + esc(item.label) + '</span>' +
+          (item.sub ? '<span class="bubble-list-sub">' + esc(item.sub) + '</span>' : '') + '</span>' +
+          '<span class="bubble-list-value">' + esc(config.format(item.value)) + '</span></button>';
+      }).join("") + '</div>';
+      container.onclick = config.onClick ? function (event) {
+        const button = event.target.closest("[data-bubble-index]");
+        if (!button) return;
+        const item = items[Number(button.dataset.bubbleIndex)];
+        if (item) config.onClick(item.row);
+      } : null;
+      return;
+    }
 
+    container.classList.toggle("bubble-static", !config.onClick);
     const width = Math.max(240, container.clientWidth || 600);
     const height = Math.max(180, container.clientHeight || 320);
     const placed = layoutBubbles(items, width, height);
@@ -1130,6 +1189,30 @@
     } : null;
   }
 
+  function syncBubbleToggle(containerId, mode) {
+    document.querySelectorAll("[data-bubble-target]").forEach(function (button) {
+      if (button.dataset.bubbleTarget !== containerId) return;
+      const on = button.dataset.bubbleMode === mode;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-selected", on ? "true" : "false");
+    });
+  }
+
+  function setBubbleMode(containerId, mode) {
+    state.bubbleModes[containerId] = mode;
+    syncBubbleToggle(containerId, mode);
+    const cached = state.bubbles[containerId];
+    if (cached) renderBubbleMap(containerId, cached.rows, cached.config);
+  }
+
+  function bindBubbleToggles() {
+    document.querySelectorAll("[data-bubble-mode]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        setBubbleMode(button.dataset.bubbleTarget, button.dataset.bubbleMode);
+      });
+    });
+  }
+
   function redrawBubbles() {
     Object.keys(state.bubbles).forEach(function (id) {
       const el = $(id);
@@ -1148,7 +1231,9 @@
       palette: "default",
       value: function (row) { return row.totalCost; },
       label: function (row) { return rowLabel(row.groups); },
-      sub: function () { return groupDisplay(state.groupBy); },
+      sub: function (row) {
+        return [groupDisplay(state.groupBy), podStatusTextFor(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload)].filter(Boolean).join(" · ");
+      },
       format: function (value) { return money(value, true); },
       onClick: drillInto
     });
@@ -1161,7 +1246,9 @@
       palette: "waste",
       value: function (row) { return row.wasteCost; },
       label: function (row) { return rowLabel(row.groups); },
-      sub: function (row) { return pct(row.totalEfficiency) + " efficiency"; },
+      sub: function (row) {
+        return [pct(row.totalEfficiency) + " efficiency", podStatusTextFor(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload)].filter(Boolean).join(" · ");
+      },
       format: function (value) { return money(value, true); },
       onClick: drillInto
     });
@@ -1174,7 +1261,9 @@
       palette: "carbon",
       value: function (row) { return row.carbonKg; },
       label: function (row) { return rowLabel(row.groups); },
-      sub: function (row) { return formatEnergy(row.energyKwh); },
+      sub: function (row) {
+        return [formatEnergy(row.energyKwh), podStatusTextFor(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload)].filter(Boolean).join(" · ");
+      },
       format: function (value) { return formatMass(value); },
       onClick: drillInto
     });
@@ -2124,21 +2213,27 @@
     renderPager("breakdown", count);
     renderSortHeaders("breakdown");
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="7" class="empty">No cost data for this window. Check the collector and OpenCost connectivity.</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="empty">No cost data for this window. Check the collector and OpenCost connectivity.</td></tr>';
       return;
     }
     const max = total > 0 ? total : rows.reduce(function (acc, r) { return acc + Number(r.totalCost || 0); }, 0);
     body.innerHTML = rows.map(function (row, index) {
       const share = max > 0 ? (Number(row.totalCost || 0) / max) * 100 : 0;
       const name = rowLabel(row.groups);
+      const status = podStatusHTML(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload);
+      const canAct = !!actionTargetFromRow(row);
+      const actionCell = canAct
+        ? '<span class="row-actions"><button class="ghost mini history-btn" type="button" data-history-source="breakdown" data-history-idx="' + index + '">History</button><button class="ghost mini act-btn" type="button" data-act-source="breakdown" data-act-idx="' + index + '">Act</button></span>'
+        : '<span class="dim" title="Group by cluster + workload to act">—</span>';
       return '<tr class="clickable" data-idx="' + index + '">' +
-        '<td><span class="cell-name"><span class="dot" style="opacity:' + (0.9 - Math.min(index, 8) * 0.07).toFixed(2) + '"></span>' + esc(name) + '</span></td>' +
+        '<td><span class="cell-name"><span class="dot" style="opacity:' + (0.9 - Math.min(index, 8) * 0.07).toFixed(2) + '"></span>' + esc(name) + status + '</span></td>' +
         '<td class="num">' + esc(money(row.totalCost)) + '</td>' +
         '<td class="num dim">' + esc(money(row.cpuCost)) + '</td>' +
         '<td class="num dim">' + esc(money(row.ramCost)) + '</td>' +
         '<td class="num dim">' + esc(money(row.pvCost)) + '</td>' +
         '<td class="num dim">' + esc(money(Number(row.networkCost || 0) + Number(row.loadBalancerCost || 0))) + '</td>' +
         '<td><div class="share"><div class="share-track"><div class="share-fill" style="width:' + share.toFixed(1) + '%"></div></div><span class="share-val">' + share.toFixed(0) + '%</span></div></td>' +
+        '<td class="action-cell col-actions-detail">' + actionCell + '</td>' +
         '</tr>';
     }).join("");
   }
@@ -2166,7 +2261,7 @@
 
   function formatBucket(ts) {
     const date = new Date(ts);
-    if (state.window === "1h" || state.window === "6h" || state.window === "24h") {
+    if (state.window === "10m" || state.window === "1h" || state.window === "6h" || state.window === "24h") {
       return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     }
     return date.toLocaleDateString([], { month: "short", day: "numeric" });
@@ -2842,18 +2937,21 @@
       return;
     }
     body.innerHTML = rows.map(function (row, index) {
-      const canAct = !!(row.groups && row.groups.workload && (row.groups.cluster || state.cluster));
+      const managed = deliveryManagedFor(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload);
+      const canAct = !!(row.groups && row.groups.workload && (row.groups.cluster || state.cluster || managed.length));
+      const badges = deliveryBadgesHTML("efficiency", index, managed);
+      const status = podStatusHTML(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload);
       const actionCell = canAct
-        ? '<button class="ghost mini act-btn" type="button" data-act-source="efficiency" data-act-idx="' + index + '">Act</button>'
+        ? '<span class="row-actions"><button class="ghost mini history-btn" type="button" data-history-source="efficiency" data-history-idx="' + index + '">History</button><button class="ghost mini act-btn" type="button" data-act-source="efficiency" data-act-idx="' + index + '">Act</button></span>'
         : '<span class="dim" title="Group by cluster + workload to act">—</span>';
       return '<tr class="clickable" data-idx="' + index + '">' +
-        '<td><span class="cell-name">' + esc(rowLabel(row.groups)) + '</span></td>' +
+        '<td><span class="cell-name">' + esc(rowLabel(row.groups)) + badges + status + '</span></td>' +
         '<td class="num">' + esc(money(row.totalCost)) + '</td>' +
         '<td class="num waste-col">' + esc(money(row.wasteCost)) + '</td>' +
-        '<td class="num dim">' + esc(formatCores(row.cpuRequestHours / hours)) + '</td>' +
-        '<td class="num dim">' + esc(formatCores(row.cpuUsageHours / hours)) + '</td>' +
-        '<td class="num dim">' + esc(formatBytes(row.ramRequestByteHours / hours)) + '</td>' +
-        '<td class="num dim">' + esc(formatBytes(row.ramUsageByteHours / hours)) + '</td>' +
+        '<td class="num dim col-detail">' + esc(formatCores(row.cpuRequestHours / hours)) + '</td>' +
+        '<td class="num dim col-detail">' + esc(formatCores(row.cpuUsageHours / hours)) + '</td>' +
+        '<td class="num dim col-detail">' + esc(formatBytes(row.ramRequestByteHours / hours)) + '</td>' +
+        '<td class="num dim col-detail">' + esc(formatBytes(row.ramUsageByteHours / hours)) + '</td>' +
         '<td class="num">' + effBar(row.cpuEfficiency) + '</td>' +
         '<td class="num">' + effBar(row.ramEfficiency) + '</td>' +
         '<td>' + effBar(row.totalEfficiency) + '</td>' +
@@ -2997,16 +3095,19 @@
     }
     body.innerHTML = rows.map(function (rec, index) {
       const name = [rec.cluster, rec.namespace, rec.workload].filter(Boolean).join(" / ");
+      const managed = deliveryManagedFor(rec.cluster, rec.namespace, rec.workloadKind, rec.workload);
+      const badges = deliveryBadgesHTML("savings", index, managed);
+      const status = podStatusHTML(rec.cluster, rec.namespace, rec.workloadKind, rec.workload);
       return '<tr class="clickable" data-idx="' + index + '">' +
-        '<td><span class="cell-name">' + esc(name) + '</span></td>' +
+        '<td><span class="cell-name">' + esc(name) + badges + status + '</span></td>' +
         '<td><span class="tag ' + esc(rec.type) + '">' + esc(rec.type) + '</span></td>' +
         '<td class="num dim">' + esc(formatCores(rec.currentCpuCores)) + '</td>' +
-        '<td class="num dim">' + esc(formatCores(rec.usageCpuCores)) + '</td>' +
+        '<td class="num dim col-detail">' + esc(formatCores(rec.usageCpuCores)) + '</td>' +
         '<td class="num dim">' + esc(formatBytes(rec.currentRamBytes)) + '</td>' +
-        '<td class="num dim">' + esc(formatBytes(rec.usageRamBytes)) + '</td>' +
+        '<td class="num dim col-detail">' + esc(formatBytes(rec.usageRamBytes)) + '</td>' +
         '<td class="num dim">' + esc(money(rec.windowCost)) + '</td>' +
         '<td class="num waste-col">' + esc(money(rec.monthlySavings)) + '</td>' +
-        '<td class="action-cell"><button class="ghost mini act-btn" type="button" data-act-source="savings" data-act-idx="' + index + '">Act</button></td>' +
+        '<td class="action-cell"><span class="row-actions"><button class="ghost mini history-btn" type="button" data-history-source="savings" data-history-idx="' + index + '">History</button><button class="ghost mini act-btn" type="button" data-act-source="savings" data-act-idx="' + index + '">Act</button></span></td>' +
         '</tr>';
     }).join("");
   }
@@ -3026,18 +3127,24 @@
     const body = $("eco-body");
     if (!body) return;
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="7" class="empty">No usage data for this window and filter.</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="empty">No usage data for this window and filter.</td></tr>';
       return;
     }
     body.innerHTML = rows.map(function (row, index) {
+      const status = podStatusHTML(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload);
+      const canAct = !!actionTargetFromRow(row);
+      const actionCell = canAct
+        ? '<span class="row-actions"><button class="ghost mini history-btn" type="button" data-history-source="eco" data-history-idx="' + index + '">History</button><button class="ghost mini act-btn" type="button" data-act-source="eco" data-act-idx="' + index + '">Act</button></span>'
+        : '<span class="dim" title="Group by cluster + workload to act">—</span>';
       return '<tr class="clickable" data-idx="' + index + '">' +
-        '<td><span class="cell-name">' + esc(rowLabel(row.groups)) + '</span></td>' +
+        '<td><span class="cell-name">' + esc(rowLabel(row.groups)) + status + '</span></td>' +
         '<td class="num dim">' + esc(money(row.totalCost)) + '</td>' +
         '<td class="num dim">' + esc(formatCores(row.cpuUsageHours)) + '</td>' +
         '<td class="num">' + esc(formatEnergy(row.energyKwh)) + '</td>' +
         '<td class="num eco-col">' + esc(formatMass(row.carbonKg)) + '</td>' +
         '<td class="num dim">' + esc(formatWater(row.waterLiters)) + '</td>' +
         '<td>' + esc(formatTrees(row.treeYears)) + '</td>' +
+        '<td class="action-cell col-actions-detail">' + actionCell + '</td>' +
         '</tr>';
     }).join("");
   }
@@ -3075,7 +3182,8 @@
         fetchJSON("/api/v1/clusters"),
         fetchJSON("/api/v1/budgets"),
         fetchJSON("/api/v1/alerts?limit=50"),
-        fetchJSON("/api/v1/labels?" + labelsParams.toString())
+        fetchJSON("/api/v1/labels?" + labelsParams.toString()),
+        fetchJSON("/api/v1/delivery/workloads").catch(function () { return { enabled: false, workloads: [] }; })
       ]);
       renderSummary(results[0]);
       renderChart(results[1].rows || []);
@@ -3083,6 +3191,7 @@
       renderBudgets(results[3].budgets || []);
       renderAlerts(results[4].alerts || []);
       renderLabelOptions(results[5].keys || []);
+      renderDeliveryWorkloads(results[6]);
 
       if (state.view === "overview") {
         const p = new URLSearchParams(params);
@@ -3255,10 +3364,49 @@
         if (state.configTab === "argocd" && !state.adminDirty) {
           loadAdmin().catch(showError);
         }
+        if (state.configTab === "audit") {
+          loadAudit().catch(showError);
+        }
       });
     });
     syncSubnav("asset");
     syncSubnav("config");
+  }
+
+  async function loadAudit() {
+    const data = await fetchJSON("/api/v1/history/actions?limit=200");
+    state.auditItems = data.items || [];
+    renderAudit();
+  }
+
+  function auditWhen(raw) {
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) return raw || "—";
+    return date.toLocaleString();
+  }
+
+  function renderAudit() {
+    const body = $("audit-body");
+    if (!body) return;
+    const items = state.auditItems || [];
+    $("audit-count").textContent = items.length + " change" + (items.length === 1 ? "" : "s");
+    if (!items.length) {
+      body.innerHTML = '<tr><td colspan="7" class="empty">No changes recorded yet.</td></tr>';
+      return;
+    }
+    body.innerHTML = items.map(function (item) {
+      const target = [item.cluster, item.namespace, item.kind ? item.kind + "/" + item.workload : item.workload].filter(Boolean).join(" · ");
+      const title = [item.before ? "before " + item.before : "", item.after ? "after " + item.after : ""].filter(Boolean).join("\n");
+      return '<tr title="' + esc(title) + '">' +
+        '<td class="dim">' + esc(auditWhen(item.timestamp)) + '</td>' +
+        '<td>' + esc(item.actor || "—") + '</td>' +
+        '<td><span class="tag">' + esc(String(item.provider || "—").toUpperCase()) + '</span></td>' +
+        '<td>' + esc(item.action || "—") + '</td>' +
+        '<td class="mono">' + esc(target || "—") + '</td>' +
+        '<td><span class="tag">' + esc(String(item.status || "—").toUpperCase()) + '</span></td>' +
+        '<td class="dim">' + esc(item.message || "—") + '</td>' +
+        '</tr>';
+    }).join("");
   }
 
   function clusterMapText(map) {
@@ -3458,7 +3606,7 @@
 
   function switchView(view) {
     state.view = view;
-    document.querySelectorAll("#mainnav button").forEach(function (button) {
+    document.querySelectorAll(".rail-item[data-view]").forEach(function (button) {
       const on = button.dataset.view === view;
       button.classList.toggle("on", on);
       button.setAttribute("aria-selected", on ? "true" : "false");
@@ -3476,18 +3624,201 @@
     refresh();
   }
 
-  function actionTargetFromEfficiency(row) {
+  function deliveryKey(cluster, namespace, kind, name) {
+    return [cluster || "", namespace || "", kind || "", name || ""].join("|");
+  }
+
+  function addDeliveryManaged(map, key, item) {
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(item);
+  }
+
+  function renderDeliveryWorkloads(data) {
+    const scopes = new Map();
+    const items = (data && data.workloads) || [];
+    items.forEach(function (item) {
+      if (!item || !item.name) return;
+      addDeliveryManaged(scopes, deliveryKey(item.cluster, item.namespace, "", ""), item);
+    });
+    deliveryByScope = scopes;
+  }
+
+  function deliveryManagedFor(cluster, namespace, kind, name) {
+    if (!name) return [];
+    const scope = [];
+    deliveryByScope.forEach(function (items) {
+      items.forEach(function (item) {
+        if (cluster && item.cluster !== cluster) return;
+        if (namespace && item.namespace !== namespace) return;
+        scope.push(item);
+      });
+    });
+    const exact = scope.filter(function (item) {
+      return item.name === name && (!kind || !item.kind || item.kind === kind);
+    });
+    if (exact.length) return exact;
+    const matches = scope.filter(function (item) {
+      return item.name && name.indexOf(item.name + "-") === 0;
+    });
+    if (!matches.length) return [];
+    matches.sort(function (a, b) { return b.name.length - a.name.length; });
+    const longest = matches[0].name;
+    return matches.filter(function (item) { return item.name === longest; });
+  }
+
+  function deliveryBadgesHTML(source, index, items) {
+    return (items || []).map(function (item) {
+      const label = item.providerLabel || item.provider || "GitOps";
+      const title = item.provider === "direct"
+        ? "Direct Kubernetes workload (no GitOps controller)"
+        : "Managed by " + label + (item.application ? " · " + item.application : "");
+      return '<button class="delivery-badge" type="button" data-delivery-source="' + esc(source) + '" data-delivery-idx="' + index + '" data-delivery-provider="' + esc(item.provider || "") + '" title="' + esc(title) + '">' + esc(label) + '</button>';
+    }).join("");
+  }
+
+  function deliveryItemsForSource(source, index) {
+    if (source === "savings") {
+      const rec = lastSavingsRows[index];
+      if (!rec) return [];
+      return deliveryManagedFor(rec.cluster, rec.namespace, rec.workloadKind, rec.workload);
+    }
+    let row;
+    if (source === "breakdown") row = lastBreakdownRows[index];
+    else if (source === "eco") row = lastEcoRows[index];
+    else row = lastEfficiencyRows[index];
+    if (!row || !row.groups) return [];
+    return deliveryManagedFor(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload);
+  }
+
+  function podStatusFor(cluster, namespace, kind, name) {
+    if (!name) return null;
+    const items = deliveryManagedFor(cluster, namespace, kind, name);
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].pods) return items[i].pods;
+    }
+    return null;
+  }
+
+  function podStatusBadgeHTML(pods) {
+    if (!pods) return "";
+    const phase = String(pods.phase || "Unknown");
+    const cls = phase.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const desired = Number(pods.desired || 0);
+    const ready = Number(pods.ready || 0);
+    let text = desired > 0 ? ready + "/" + desired + " " + phase : phase;
+    const flags = [];
+    if (Number(pods.resizing || 0) > 0) flags.push("resizing");
+    if (Number(pods.deferred || 0) > 0) flags.push("deferred");
+    if (Number(pods.infeasible || 0) > 0) flags.push("infeasible");
+    if (flags.length) text += " · " + flags.join(" · ");
+    const details = [
+      ready + " ready",
+      Number(pods.running || 0) + " running",
+      Number(pods.pending || 0) + " pending",
+      Number(pods.failed || 0) + " failed",
+      Number(pods.restarts || 0) + " restarts"
+    ];
+    if (Number(pods.resizing || 0) > 0) details.push(Number(pods.resizing) + " resizing");
+    if (Number(pods.deferred || 0) > 0) details.push(Number(pods.deferred) + " resize deferred");
+    if (Number(pods.infeasible || 0) > 0) details.push(Number(pods.infeasible) + " resize infeasible");
+    if (pods.message) details.push(pods.message);
+    return '<span class="pod-status ' + esc(cls) + '" title="' + esc(details.join(" · ")) + '">' + esc(text) + '</span>';
+  }
+
+  function podStatusHTML(cluster, namespace, kind, name) {
+    return podStatusBadgeHTML(podStatusFor(cluster, namespace, kind, name));
+  }
+
+  function podStatusTextFor(cluster, namespace, kind, name) {
+    const pods = podStatusFor(cluster, namespace, kind, name);
+    if (!pods) return "";
+    const desired = Number(pods.desired || 0);
+    const ready = Number(pods.ready || 0);
+    let text = desired > 0 ? ready + "/" + desired + " " + (pods.phase || "Unknown") : (pods.phase || "");
+    if (Number(pods.resizing || 0) > 0) text += " · resizing";
+    if (Number(pods.deferred || 0) > 0) text += " · deferred";
+    if (Number(pods.infeasible || 0) > 0) text += " · infeasible";
+    return text;
+  }
+
+  function openDelivery(item) {
+    if (!item) return;
+    const label = item.providerLabel || item.provider || "GitOps";
+    const current = item.current || {};
+    const containers = current.containers || [];
+    const replicaText = current.replicas == null ? "—" : String(current.replicas);
+    $("delivery-modal").hidden = false;
+    document.body.classList.add("action-open");
+    $("delivery-provider").textContent = label;
+    $("delivery-title").textContent = item.name || "—";
+    $("delivery-sub").textContent = [item.cluster, item.namespace, item.kind].filter(Boolean).join(" · ");
+    $("delivery-status").className = "action-status";
+    $("delivery-status").textContent = item.provider === "direct"
+      ? "Direct Kubernetes workload (no GitOps controller)."
+      : "Managed by " + label + ".";
+    const info = [];
+    if (item.application) info.push('<span>Application <strong>' + esc(item.application) + '</strong></span>');
+    if (item.repository) info.push('<span>Repository <a href="' + esc(item.repositoryLink || item.repository) + '" target="_blank" rel="noreferrer">' + esc(item.repository) + '</a></span>');
+    if (item.revision) info.push('<span>Revision <strong>' + esc(item.revision) + '</strong></span>');
+    if (item.path) info.push('<span>Path <strong>' + esc(item.path) + '</strong></span>');
+    const status = [item.syncStatus, item.healthStatus].filter(Boolean).join(" · ");
+    if (status) info.push('<span>Status <strong>' + esc(status) + '</strong></span>');
+    if (item.pods) info.push('<span>Pods ' + podStatusBadgeHTML(item.pods) + '</span>');
+    info.push('<span>Current scale <strong>' + esc(replicaText) + ' replica(s)</strong></span>');
+    $("delivery-info").innerHTML = info.join("");
+    $("delivery-info").hidden = false;
+    const links = [];
+    if (item.url) links.push('<a class="action-link" href="' + esc(item.url) + '" target="_blank" rel="noreferrer">Open in ' + esc(label) + ' ↗</a>');
+    if (item.repositoryLink || item.repository) links.push('<a class="action-link" href="' + esc(item.repositoryLink || item.repository) + '" target="_blank" rel="noreferrer">Open repository ↗</a>');
+    $("delivery-links").innerHTML = links.join("");
+    $("delivery-links").hidden = !links.length;
+    let html = '<div class="action-meta"><span>Resource <strong>' + esc(item.kind || "") + "/" + esc(item.name || "") + '</strong></span><span>Current scale <strong>' + esc(replicaText) + ' replica(s)</strong></span></div>';
+    if (containers.length) {
+      html += '<table class="action-table"><thead><tr><th>Container</th><th>CPU req</th><th>RAM req</th><th>CPU limit</th><th>RAM limit</th></tr></thead><tbody>';
+      containers.forEach(function (container) {
+        html += '<tr><td class="mono">' + esc(container.name) + '</td>' +
+          '<td class="num">' + esc(formatCores(container.cpuRequest)) + '</td>' +
+          '<td class="num">' + esc(formatBytes(container.ramRequestBytes)) + '</td>' +
+          '<td class="num">' + esc(actionLimit(container.cpuLimit, formatCores)) + '</td>' +
+          '<td class="num">' + esc(actionLimit(container.ramLimitBytes, formatBytes)) + '</td></tr>';
+      });
+      html += '</tbody></table>';
+    } else {
+      html += '<p class="settings-note">No container requests were found in the live manifest.</p>';
+    }
+    $("delivery-current").innerHTML = html;
+    $("delivery-current").hidden = false;
+  }
+
+  function closeDelivery() {
+    $("delivery-modal").hidden = true;
+    if ($("action-modal").hidden && $("history-modal").hidden) document.body.classList.remove("action-open");
+  }
+
+  function windowHours() {
+    const hours = { "10m": 1 / 6, "1h": 1, "6h": 6, "24h": 24, "7d": 168, "30d": 720 };
+    return hours[state.window] || 0;
+  }
+
+  function actionTargetFromRow(row) {
     if (!row || !row.groups || !row.groups.workload) return null;
-    const cluster = row.groups.cluster || state.cluster || "";
-    if (!cluster) return null;
+    const hours = windowHours();
+    let cpu = Number(row.targetCpuCores || 0);
+    let ram = Number(row.targetRamBytes || 0);
+    if (!cpu && hours > 0) cpu = Number(row.cpuUsageHours || 0) / hours * 1.2;
+    if (!ram && hours > 0) ram = Number(row.ramUsageByteHours || 0) / hours * 1.2;
     return {
-      cluster: cluster,
+      cluster: row.groups.cluster || state.cluster || "",
       namespace: row.groups.namespace || "",
       workload: row.groups.workload,
       kind: row.groups.workload_kind || "",
-      cpu: Number(row.targetCpuCores || 0),
-      ram: Number(row.targetRamBytes || 0)
+      cpu: cpu,
+      ram: ram
     };
+  }
+
+  function actionTargetFromEfficiency(row) {
+    return actionTargetFromRow(row);
   }
 
   function actionTargetFromSavings(rec) {
@@ -3502,10 +3833,114 @@
     };
   }
 
-  function openAction(source, index) {
-    const target = source === "savings" ? actionTargetFromSavings(lastSavingsRows[index]) : actionTargetFromEfficiency(lastEfficiencyRows[index]);
+  function openHistoryFromSource(source, index) {
+    let target;
+    if (source === "savings") target = actionTargetFromSavings(lastSavingsRows[index]);
+    else if (source === "breakdown") target = actionTargetFromRow(lastBreakdownRows[index]);
+    else if (source === "eco") target = actionTargetFromRow(lastEcoRows[index]);
+    else target = actionTargetFromEfficiency(lastEfficiencyRows[index]);
     if (!target) {
-      showError(new Error("Group the efficiency table by cluster and workload to use actions."));
+      showError(new Error("Group the table by cluster and workload to see its history."));
+      return;
+    }
+    const managed = deliveryItemsForSource(source, index);
+    const item = managed.find(function (entry) { return entry.provider === "argocd"; }) || managed[0];
+    if (item) {
+      target.cluster = item.cluster || target.cluster;
+      target.namespace = item.namespace || target.namespace;
+      target.workload = item.name || target.workload;
+      target.kind = item.kind || target.kind;
+    }
+    openHistory(target);
+  }
+
+  function openHistory(target) {
+    historyRequest += 1;
+    const request = historyRequest;
+    $("history-modal").hidden = false;
+    document.body.classList.add("action-open");
+    $("history-title").textContent = target.workload;
+    $("history-sub").textContent = [target.cluster, target.namespace, target.kind].filter(Boolean).join(" · ");
+    $("history-status").hidden = false;
+    $("history-status").className = "action-status";
+    $("history-status").textContent = "Loading change history…";
+    $("history-list").hidden = true;
+    $("history-list").innerHTML = "";
+    const params = new URLSearchParams({
+      cluster: target.cluster,
+      namespace: target.namespace,
+      workload: target.workload,
+      kind: target.kind || "",
+      limit: "100"
+    });
+    fetchJSON("/api/v1/history/actions?" + params.toString())
+      .then(function (data) {
+        if (request !== historyRequest) return;
+        renderHistoryItems(data.items || []);
+      })
+      .catch(function (err) {
+        if (request !== historyRequest) return;
+        $("history-status").hidden = false;
+        $("history-status").className = "action-status err";
+        $("history-status").textContent = err.message || String(err);
+      });
+  }
+
+  function renderHistoryItems(items) {
+    if (!items.length) {
+      $("history-status").hidden = false;
+      $("history-status").className = "action-status";
+      $("history-status").textContent = "No changes recorded for this workload yet.";
+      $("history-list").hidden = true;
+      return;
+    }
+    $("history-status").hidden = true;
+    let html = '<table class="action-table"><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Status</th><th>Details</th></tr></thead><tbody>';
+    items.forEach(function (item) {
+      const diff = [];
+      if (item.before) diff.push('<div><span>Before</span><code>' + esc(item.before) + '</code></div>');
+      if (item.after) diff.push('<div><span>After</span><code>' + esc(item.after) + '</code></div>');
+      const details = '<div class="history-message">' + esc(item.message || "—") + '</div>' +
+        (diff.length ? '<details class="history-diff"><summary>Before / after</summary>' + diff.join("") + '</details>' : '');
+      html += '<tr>' +
+        '<td class="dim">' + esc(auditWhen(item.timestamp)) + '</td>' +
+        '<td>' + esc(item.actor || "—") + '</td>' +
+        '<td>' + esc(item.action || "—") + '</td>' +
+        '<td><span class="tag">' + esc(String(item.status || "—").toUpperCase()) + '</span></td>' +
+        '<td class="history-details dim">' + details + '</td>' +
+        '</tr>';
+    });
+    html += '</tbody></table>';
+    $("history-list").innerHTML = html;
+    $("history-list").hidden = false;
+  }
+
+  function closeHistory() {
+    historyRequest += 1;
+    $("history-modal").hidden = true;
+    if ($("action-modal").hidden && $("delivery-modal").hidden) document.body.classList.remove("action-open");
+  }
+
+  function openAction(source, index) {
+    let target;
+    if (source === "savings") target = actionTargetFromSavings(lastSavingsRows[index]);
+    else if (source === "breakdown") target = actionTargetFromRow(lastBreakdownRows[index]);
+    else if (source === "eco") target = actionTargetFromRow(lastEcoRows[index]);
+    else target = actionTargetFromEfficiency(lastEfficiencyRows[index]);
+    if (!target) {
+      showError(new Error("Group the table by cluster and workload to use actions."));
+      return;
+    }
+    const managed = deliveryItemsForSource(source, index);
+    const item = managed.find(function (entry) { return entry.provider === "argocd"; }) || managed[0];
+    if (item) {
+      target.cluster = item.cluster || target.cluster;
+      target.namespace = item.namespace || target.namespace;
+      target.workload = item.name || target.workload;
+      target.kind = item.kind || target.kind;
+    }
+    if (!target.cluster) {
+      showError(new Error("Select or group by a cluster to use actions."));
       return;
     }
     actionRequest += 1;
@@ -3516,7 +3951,7 @@
     $("action-title").textContent = target.workload;
     $("action-sub").textContent = [target.cluster, target.namespace, target.kind].filter(Boolean).join(" · ");
     $("action-status").className = "action-status";
-    $("action-status").textContent = "Resolving ArgoCD…";
+    $("action-status").textContent = "Resolving workload…";
     $("action-links").hidden = true;
     $("action-links").innerHTML = "";
     $("action-warning").hidden = true;
@@ -3557,7 +3992,7 @@
     actionRequest += 1;
     actionState = null;
     $("action-modal").hidden = true;
-    document.body.classList.remove("action-open");
+    if ($("delivery-modal").hidden && $("history-modal").hidden) document.body.classList.remove("action-open");
   }
 
   function setActionBusy(busy) {
@@ -3586,19 +4021,20 @@
 
   function renderActionPreview(preview) {
     if (!preview || !preview.available) {
-      const reason = (preview && preview.reason) || "ArgoCD integration is not available.";
-      setActionStatus("This workload cannot be changed through ArgoCD.", true);
+      const reason = (preview && preview.reason) || "No delivery provider is configured.";
+      setActionStatus("This workload cannot be changed by a delivery provider.", true);
       setActionResult(false, reason);
       return;
     }
+    const provider = preview.providerLabel || preview.provider || "delivery provider";
     const argo = preview.argo || {};
     const resource = preview.resource || {};
     const current = preview.current || {};
     const containers = current.containers || [];
-    setActionStatus("Resolved through ArgoCD. Review the live workload before applying a change.", false);
+    setActionStatus("Resolved through " + provider + ". Review the live workload before applying a change.", false);
 
     const links = [];
-    if (argo.url) links.push('<a class="action-link" href="' + esc(argo.url) + '" target="_blank" rel="noreferrer">Open in ArgoCD ↗</a>');
+    if (argo.url) links.push('<a class="action-link" href="' + esc(argo.url) + '" target="_blank" rel="noreferrer">Open in ' + esc(provider) + ' ↗</a>');
     if (argo.repoLink || argo.repoUrl) links.push('<a class="action-link" href="' + esc(argo.repoLink || argo.repoUrl) + '" target="_blank" rel="noreferrer">Open repository ↗</a>');
     const meta = [argo.application, argo.path, argo.revision, argo.syncStatus, argo.healthStatus].filter(Boolean).join(" · ");
     if (meta) links.push('<span class="action-link-meta mono">' + esc(meta) + '</span>');
@@ -3623,7 +4059,9 @@
     }
 
     const replicaText = current.replicas == null ? "—" : String(current.replicas);
-    let html = '<div class="action-meta"><span>Resource <strong>' + esc(resource.kind || "") + "/" + esc(resource.name || "") + '</strong></span><span>Replicas <strong>' + esc(replicaText) + '</strong></span></div>';
+    let html = '<div class="action-meta"><span>Resource <strong>' + esc(resource.kind || "") + "/" + esc(resource.name || "") + '</strong></span><span>Replicas <strong>' + esc(replicaText) + '</strong></span>';
+    if (preview.pods) html += '<span>Pods ' + podStatusBadgeHTML(preview.pods) + '</span>';
+    html += '</div>';
     if (containers.length) {
       html += '<table class="action-table"><thead><tr><th>Container</th><th>CPU req</th><th>RAM req</th><th>CPU limit</th><th>RAM limit</th></tr></thead><tbody>';
       containers.forEach(function (container) {
@@ -3644,7 +4082,7 @@
     if (resource.scalable) {
       $("action-scale-section").hidden = false;
       $("action-scale-note").textContent = replicas > 0
-        ? "Current replicas: " + replicas + ". This patches the live resource through ArgoCD."
+        ? "Current replicas: " + replicas + ". This patches the live resource through " + provider + "."
         : "This workload is already scaled to zero.";
       $("action-scale").disabled = replicas === 0;
     }
@@ -3665,9 +4103,9 @@
 
   function applyScale() {
     if (!actionState) return;
-    if (!window.confirm("Scale " + actionState.namespace + "/" + actionState.workload + " to zero through ArgoCD?")) return;
+    if (!window.confirm("Scale " + actionState.namespace + "/" + actionState.workload + " to zero?")) return;
     setActionBusy(true);
-    setActionStatus("Submitting scale to ArgoCD…", false);
+    setActionStatus("Submitting scale…", false);
     fetchJSON("/api/v1/actions/scale", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3679,7 +4117,7 @@
         replicas: 0
       })
     }).then(function (result) {
-      setActionStatus("Change submitted through ArgoCD.", false);
+      setActionStatus("Change submitted.", false);
       setActionResult(true, result.message || "Scale request accepted.");
       setActionBusy(false);
       setTimeout(refresh, 2500);
@@ -3698,9 +4136,9 @@
       setActionResult(false, "Enter positive CPU (cores) and RAM (MiB) targets.");
       return;
     }
-    if (!window.confirm("Apply " + cpu.toFixed(3) + " CPU cores and " + ramMiB + " MiB RAM to " + actionState.namespace + "/" + actionState.workload + " through ArgoCD?")) return;
+    if (!window.confirm("Apply " + cpu.toFixed(3) + " CPU cores and " + ramMiB + " MiB RAM to " + actionState.namespace + "/" + actionState.workload + "?")) return;
     setActionBusy(true);
-    setActionStatus("Submitting rightsize to ArgoCD…", false);
+    setActionStatus("Submitting rightsize…", false);
     fetchJSON("/api/v1/actions/rightsize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3713,7 +4151,7 @@
         ramBytes: Math.round(ramMiB * 1024 * 1024)
       })
     }).then(function (result) {
-      setActionStatus("Change submitted through ArgoCD.", false);
+      setActionStatus("Change submitted.", false);
       setActionResult(true, result.message || "Resource requests updated.");
       setActionBusy(false);
       setTimeout(refresh, 2500);
@@ -3729,10 +4167,22 @@
     document.querySelectorAll("[data-action-close]").forEach(function (element) {
       element.addEventListener("click", closeAction);
     });
+    $("delivery-close").addEventListener("click", closeDelivery);
+    document.querySelectorAll("[data-delivery-close]").forEach(function (element) {
+      element.addEventListener("click", closeDelivery);
+    });
+    $("history-close").addEventListener("click", closeHistory);
+    document.querySelectorAll("[data-history-close]").forEach(function (element) {
+      element.addEventListener("click", closeHistory);
+    });
     $("action-scale").addEventListener("click", applyScale);
     $("action-rightsize").addEventListener("click", applyRightsize);
+    const auditRefresh = $("audit-refresh");
+    if (auditRefresh) auditRefresh.addEventListener("click", function () { loadAudit().catch(showError); });
     document.addEventListener("keydown", function (event) {
       if (event.key === "Escape" && actionState) closeAction();
+      if (event.key === "Escape" && !$("delivery-modal").hidden) closeDelivery();
+      if (event.key === "Escape" && !$("history-modal").hidden) closeHistory();
     });
   }
 
@@ -3919,18 +4369,48 @@
     });
   }
 
+  function bindRails() {
+    document.querySelectorAll(".rail").forEach(function (rail) {
+      const items = Array.prototype.slice.call(rail.querySelectorAll(".rail-item"));
+      if (!items.length) return;
+      const isLeft = rail.classList.contains("rail-left");
+      rail.addEventListener("pointermove", function (event) {
+        items.forEach(function (item) {
+          const rect = item.getBoundingClientRect();
+          const center = rect.top + rect.height / 2;
+          const distance = Math.abs(event.clientY - center);
+          const reach = Math.max(80, rect.height * 2.6);
+          const influence = Math.max(0, 1 - distance / reach);
+          const scale = 1 + influence * 0.16;
+          const shift = influence * (isLeft ? 4 : -4);
+          item.style.setProperty("--rail-scale", scale.toFixed(3));
+          item.style.setProperty("--rail-shift", shift.toFixed(1) + "px");
+        });
+      });
+      rail.addEventListener("pointerleave", function () {
+        items.forEach(function (item) {
+          item.style.removeProperty("--rail-scale");
+          item.style.removeProperty("--rail-shift");
+        });
+      });
+    });
+  }
+
   function bind() {
     bindSmartSearch();
     bindFilterPalette();
     bindTableControls();
+    bindBubbleToggles();
     bindLabelConfig();
     bindActions();
     bindSubnav();
     bindAdmin();
     renderFilterChips();
     syncSmartValue();
+    bindFiltersToggle();
+    bindRails();
 
-    document.querySelectorAll("#mainnav button").forEach(function (button) {
+    document.querySelectorAll(".rail-item[data-view]").forEach(function (button) {
       button.addEventListener("click", function () {
         switchView(button.dataset.view);
       });
@@ -3946,11 +4426,45 @@
     });
 
     $("breakdown-body").addEventListener("click", function (event) {
+      const badge = event.target.closest("[data-delivery-source]");
+      if (badge) {
+        event.stopPropagation();
+        const items = deliveryItemsForSource(badge.dataset.deliverySource, Number(badge.dataset.deliveryIdx));
+        const provider = badge.dataset.deliveryProvider;
+        openDelivery(items.find(function (item) { return item.provider === provider; }) || items[0]);
+        return;
+      }
+      const history = event.target.closest("[data-history-source]");
+      if (history) {
+        event.stopPropagation();
+        openHistoryFromSource(history.dataset.historySource, Number(history.dataset.historyIdx));
+        return;
+      }
+      const action = event.target.closest("[data-act-source]");
+      if (action) {
+        event.stopPropagation();
+        openAction(action.dataset.actSource, Number(action.dataset.actIdx));
+        return;
+      }
       const row = event.target.closest("tr[data-idx]");
       if (row) drillInto(lastBreakdownRows[Number(row.dataset.idx)]);
     });
 
     $("efficiency-body").addEventListener("click", function (event) {
+      const badge = event.target.closest("[data-delivery-source]");
+      if (badge) {
+        event.stopPropagation();
+        const items = deliveryItemsForSource(badge.dataset.deliverySource, Number(badge.dataset.deliveryIdx));
+        const provider = badge.dataset.deliveryProvider;
+        openDelivery(items.find(function (item) { return item.provider === provider; }) || items[0]);
+        return;
+      }
+      const history = event.target.closest("[data-history-source]");
+      if (history) {
+        event.stopPropagation();
+        openHistoryFromSource(history.dataset.historySource, Number(history.dataset.historyIdx));
+        return;
+      }
       const action = event.target.closest("[data-act-source]");
       if (action) {
         event.stopPropagation();
@@ -3962,6 +4476,26 @@
     });
 
     $("eco-body").addEventListener("click", function (event) {
+      const badge = event.target.closest("[data-delivery-source]");
+      if (badge) {
+        event.stopPropagation();
+        const items = deliveryItemsForSource(badge.dataset.deliverySource, Number(badge.dataset.deliveryIdx));
+        const provider = badge.dataset.deliveryProvider;
+        openDelivery(items.find(function (item) { return item.provider === provider; }) || items[0]);
+        return;
+      }
+      const history = event.target.closest("[data-history-source]");
+      if (history) {
+        event.stopPropagation();
+        openHistoryFromSource(history.dataset.historySource, Number(history.dataset.historyIdx));
+        return;
+      }
+      const action = event.target.closest("[data-act-source]");
+      if (action) {
+        event.stopPropagation();
+        openAction(action.dataset.actSource, Number(action.dataset.actIdx));
+        return;
+      }
       const row = event.target.closest("tr[data-idx]");
       if (row) drillInto(lastEcoRows[Number(row.dataset.idx)]);
     });
@@ -4041,6 +4575,20 @@
     })();
 
     $("savings-body").addEventListener("click", function (event) {
+      const badge = event.target.closest("[data-delivery-source]");
+      if (badge) {
+        event.stopPropagation();
+        const items = deliveryItemsForSource(badge.dataset.deliverySource, Number(badge.dataset.deliveryIdx));
+        const provider = badge.dataset.deliveryProvider;
+        openDelivery(items.find(function (item) { return item.provider === provider; }) || items[0]);
+        return;
+      }
+      const history = event.target.closest("[data-history-source]");
+      if (history) {
+        event.stopPropagation();
+        openHistoryFromSource(history.dataset.historySource, Number(history.dataset.historyIdx));
+        return;
+      }
       const action = event.target.closest("[data-act-source]");
       if (action) {
         event.stopPropagation();

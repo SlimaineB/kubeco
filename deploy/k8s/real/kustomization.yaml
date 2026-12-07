@@ -61,3 +61,9 @@ patches:
             eval_interval: 1m
             cooldown: 10m
             warn_ratio: 0.8
+
+          direct:
+            enabled: true
+            cluster_id: k3s
+            # explicit opt-in for standalone pods; code default is false
+            in_place_resize: true

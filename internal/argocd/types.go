@@ -71,12 +71,6 @@ type ResourceResponse struct {
 	Manifest string `json:"manifest"`
 }
 
-type PatchRequest struct {
-	Patch     string      `json:"patch"`
-	PatchType string      `json:"patchType"`
-	Target    ResourceRef `json:"target"`
-}
-
 type Workload struct {
 	Metadata struct {
 		Name      string `json:"name"`

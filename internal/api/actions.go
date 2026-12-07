@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/slim/kubeco/internal/argocd"
+	"github.com/slim/kubeco/internal/delivery"
 )
 
 type actionArgo struct {
@@ -46,13 +48,16 @@ type actionCurrent struct {
 }
 
 type actionPreviewResponse struct {
-	Available bool            `json:"available"`
-	Reason    string          `json:"reason,omitempty"`
-	Argo      *actionArgo     `json:"argo,omitempty"`
-	Resource  *actionResource `json:"resource,omitempty"`
-	Current   *actionCurrent  `json:"current,omitempty"`
-	Warning   string          `json:"warning,omitempty"`
-	Schedule  *scheduleView   `json:"schedule,omitempty"`
+	Available     bool                 `json:"available"`
+	Reason        string               `json:"reason,omitempty"`
+	Provider      string               `json:"provider,omitempty"`
+	ProviderLabel string               `json:"providerLabel,omitempty"`
+	Argo          *actionArgo          `json:"argo,omitempty"`
+	Resource      *actionResource      `json:"resource,omitempty"`
+	Current       *actionCurrent       `json:"current,omitempty"`
+	Pods          *delivery.PodSummary `json:"pods,omitempty"`
+	Warning       string               `json:"warning,omitempty"`
+	Schedule      *scheduleView        `json:"schedule,omitempty"`
 }
 
 type scaleRequest struct {
@@ -79,11 +84,17 @@ type actionApplied struct {
 }
 
 type actionAppliedResponse struct {
-	OK       bool            `json:"ok"`
-	Message  string          `json:"message"`
-	Argo     *actionArgo     `json:"argo,omitempty"`
-	Resource *actionResource `json:"resource,omitempty"`
-	Applied  []actionApplied `json:"applied,omitempty"`
+	OK              bool            `json:"ok"`
+	Message         string          `json:"message"`
+	Provider        string          `json:"provider,omitempty"`
+	ProviderLabel   string          `json:"providerLabel,omitempty"`
+	Argo            *actionArgo     `json:"argo,omitempty"`
+	Resource        *actionResource `json:"resource,omitempty"`
+	Applied         []actionApplied `json:"applied,omitempty"`
+	InPlace         bool            `json:"inPlace,omitempty"`
+	TemplateUpdated bool            `json:"templateUpdated,omitempty"`
+	ResizedPods     int             `json:"resizedPods,omitempty"`
+	SkippedPods     int             `json:"skippedPods,omitempty"`
 }
 
 func (s *Server) handleActionPreview(w http.ResponseWriter, r *http.Request) {
@@ -98,26 +109,25 @@ func (s *Server) handleActionPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) actionPreview(ctx context.Context, cluster, namespace, workload, kind string) actionPreviewResponse {
-	if s.argo == nil {
-		return actionPreviewResponse{Available: false, Reason: "ArgoCD integration is not configured"}
+	if s.delivery == nil || !s.delivery.Enabled() {
+		return actionPreviewResponse{Available: false, Reason: "no delivery provider is configured"}
 	}
-	resolved, err := s.argo.Resolve(ctx, cluster, namespace, workload, kind)
+	item, err := s.delivery.Resolve(ctx, cluster, namespace, workload, kind)
 	if err != nil {
 		return actionPreviewResponse{Available: false, Reason: err.Error()}
 	}
-	live, _, err := s.argo.Workload(ctx, resolved)
-	if err != nil {
-		return actionPreviewResponse{Available: false, Reason: "load live workload: " + err.Error()}
-	}
 	preview := actionPreviewResponse{
-		Available: true,
-		Argo:      actionArgoInfo(resolved),
-		Resource:  actionResourceInfo(resolved),
-		Current:   actionCurrentInfo(live),
-		Warning:   actionWarning(resolved),
+		Available:     true,
+		Provider:      item.Provider,
+		ProviderLabel: item.ProviderLabel,
+		Argo:          actionArgoInfo(item),
+		Resource:      actionResourceInfo(item),
+		Current:       actionCurrentFromDelivery(item.Current),
+		Pods:          item.Pods,
+		Warning:       item.Warning,
 	}
 	if schedules, err := s.store.GetWorkloadSchedules(ctx); err == nil {
-		if schedule, ok := matchSchedule(schedules, cluster, namespace, workload, resolved.Kind); ok {
+		if schedule, ok := matchSchedule(schedules, cluster, namespace, workload, item.Kind); ok {
 			view := buildScheduleView(schedule, time.Now())
 			preview.Schedule = &view
 		}
@@ -126,8 +136,8 @@ func (s *Server) actionPreview(ctx context.Context, cluster, namespace, workload
 }
 
 func (s *Server) handleActionScale(w http.ResponseWriter, r *http.Request) {
-	if s.argo == nil {
-		writeError(w, http.StatusServiceUnavailable, "ArgoCD integration is not configured", nil)
+	if s.delivery == nil || !s.delivery.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "no delivery provider is configured", nil)
 		return
 	}
 	var req scaleRequest
@@ -144,38 +154,39 @@ func (s *Server) handleActionScale(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid replicas", fmt.Errorf("replicas must be between 0 and 1000"))
 		return
 	}
-	resolved, err := s.argo.Resolve(r.Context(), req.Cluster, req.Namespace, req.Workload, req.Kind)
+	item, err := s.delivery.Resolve(r.Context(), req.Cluster, req.Namespace, req.Workload, req.Kind)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "workload not found in ArgoCD", err)
+		writeError(w, http.StatusNotFound, "workload not found", err)
 		return
 	}
-	if !scalableKind(resolved.Kind) {
-		writeError(w, http.StatusUnprocessableEntity, "workload cannot be scaled", fmt.Errorf("%s is not a scalable workload", resolved.Kind))
+	if !scalableKind(item.Kind) {
+		writeError(w, http.StatusUnprocessableEntity, "workload cannot be scaled", fmt.Errorf("%s is not a scalable workload", item.Kind))
 		return
 	}
-	live, _, _ := s.argo.Workload(r.Context(), resolved)
-	var previous *int32
-	if live.Spec.Replicas != nil {
-		v := *live.Spec.Replicas
-		previous = &v
+	previous := int32(0)
+	if item.Current != nil && item.Current.Replicas != nil {
+		previous = *item.Current.Replicas
 	}
 	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"replicas": *req.Replicas}})
-	if err := s.argo.Patch(r.Context(), resolved, "merge", string(patch)); err != nil {
-		writeError(w, http.StatusBadGateway, "ArgoCD scale failed", err)
+	if err := s.delivery.Patch(r.Context(), item, "merge", string(patch)); err != nil {
+		s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "scale", "error", err.Error(), map[string]any{"replicas": previous}, map[string]any{"replicas": *req.Replicas}))
+		writeError(w, http.StatusBadGateway, item.ProviderLabel+" scale failed", err)
 		return
 	}
+	s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "scale", "success", fmt.Sprintf("scaled to %d replica(s)", *req.Replicas), map[string]any{"replicas": previous}, map[string]any{"replicas": *req.Replicas}))
 	s.logger.Info("workload scaled",
-		"cluster", req.Cluster, "namespace", req.Namespace, "workload", req.Workload,
-		"app", resolved.App, "previous", previous, "replicas", *req.Replicas)
+		"provider", item.Provider, "cluster", req.Cluster, "namespace", req.Namespace, "workload", req.Workload,
+		"application", item.Application, "previous", previous, "replicas", *req.Replicas)
 	message := fmt.Sprintf("scaled %s/%s to %d replica(s)", req.Namespace, req.Workload, *req.Replicas)
 	writeJSON(w, http.StatusOK, actionAppliedResponse{
-		OK: true, Message: message, Argo: actionArgoInfo(resolved), Resource: actionResourceInfo(resolved),
+		OK: true, Message: message, Provider: item.Provider, ProviderLabel: item.ProviderLabel,
+		Argo: actionArgoInfo(item), Resource: actionResourceInfo(item),
 	})
 }
 
 func (s *Server) handleActionRightsize(w http.ResponseWriter, r *http.Request) {
-	if s.argo == nil {
-		writeError(w, http.StatusServiceUnavailable, "ArgoCD integration is not configured", nil)
+	if s.delivery == nil || !s.delivery.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "no delivery provider is configured", nil)
 		return
 	}
 	var req rightsizeRequest
@@ -192,31 +203,74 @@ func (s *Server) handleActionRightsize(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid requests", fmt.Errorf("CPU must be 0-1024 cores and RAM must be 0-1TiB"))
 		return
 	}
-	resolved, err := s.argo.Resolve(r.Context(), req.Cluster, req.Namespace, req.Workload, req.Kind)
+	item, err := s.delivery.Resolve(r.Context(), req.Cluster, req.Namespace, req.Workload, req.Kind)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "workload not found in ArgoCD", err)
+		writeError(w, http.StatusNotFound, "workload not found", err)
 		return
 	}
-	live, _, err := s.argo.Workload(r.Context(), resolved)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "load live workload failed", err)
-		return
-	}
-	patch, applied, err := buildRightsizePatch(live, req.CPUCores, req.RAMBytes)
+	targets, applied, err := buildRightsizeTargets(item.Current, req.CPUCores, req.RAMBytes)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "rightsize failed", err)
 		return
 	}
-	if err := s.argo.Patch(r.Context(), resolved, "json", patch); err != nil {
-		writeError(w, http.StatusBadGateway, "ArgoCD rightsize failed", err)
+	before := make([]actionApplied, 0, len(item.Current.Containers))
+	for _, container := range item.Current.Containers {
+		before = append(before, actionApplied{
+			Name:            container.Name,
+			CPURequest:      container.CPURequest,
+			RAMRequestBytes: container.RAMRequestBytes,
+		})
+	}
+	result, resizeErr := s.delivery.Resize(r.Context(), item, targets)
+	if errors.Is(resizeErr, delivery.ErrResizeUnsupported) {
+		if item.Kind == "Pod" {
+			writeError(w, http.StatusUnprocessableEntity, "rightsize failed", fmt.Errorf("in-place resize is disabled for standalone pods"))
+			return
+		}
+		patch, err := buildRightsizePatch(item.Current, targets)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "rightsize failed", err)
+			return
+		}
+		if err := s.delivery.Patch(r.Context(), item, "json", patch); err != nil {
+			s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", "error", err.Error(), before, applied))
+			writeError(w, http.StatusBadGateway, item.ProviderLabel+" rightsize failed", err)
+			return
+		}
+		message := fmt.Sprintf("updated resource requests for %s/%s; the workload template changed, so the provider may roll out pods", req.Namespace, req.Workload)
+		s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", "success", message, before, applied))
+		s.logger.Info("workload rightsized via template patch",
+			"provider", item.Provider, "cluster", req.Cluster, "namespace", req.Namespace, "workload", req.Workload,
+			"application", item.Application, "cpu_cores", req.CPUCores, "ram_bytes", req.RAMBytes)
+		writeJSON(w, http.StatusOK, actionAppliedResponse{
+			OK: true, Message: message, Provider: item.Provider, ProviderLabel: item.ProviderLabel,
+			Argo: actionArgoInfo(item), Resource: actionResourceInfo(item), Applied: applied, TemplateUpdated: true,
+		})
 		return
 	}
-	s.logger.Info("workload rightsized",
-		"cluster", req.Cluster, "namespace", req.Namespace, "workload", req.Workload,
-		"app", resolved.App, "cpu_cores", req.CPUCores, "ram_bytes", req.RAMBytes)
-	message := fmt.Sprintf("updated resource requests for %s/%s", req.Namespace, req.Workload)
+	if resizeErr != nil && result.Resized == 0 {
+		s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", "error", resizeErr.Error(), before, applied))
+		writeError(w, http.StatusBadGateway, item.ProviderLabel+" rightsize failed", resizeErr)
+		return
+	}
+	message := result.Message
+	if message == "" {
+		message = fmt.Sprintf("resized %d pod(s) in place", result.Resized)
+	}
+	status := "success"
+	if resizeErr != nil {
+		message += "; " + resizeErr.Error()
+		status = "warning"
+	}
+	s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", status, message, before, applied))
+	s.logger.Info("workload rightsized in place",
+		"provider", item.Provider, "cluster", req.Cluster, "namespace", req.Namespace, "workload", req.Workload,
+		"application", item.Application, "cpu_cores", req.CPUCores, "ram_bytes", req.RAMBytes,
+		"pods_resized", result.Resized, "pods_skipped", result.Skipped, "template_updated", result.TemplateUpdated)
 	writeJSON(w, http.StatusOK, actionAppliedResponse{
-		OK: true, Message: message, Argo: actionArgoInfo(resolved), Resource: actionResourceInfo(resolved), Applied: applied,
+		OK: true, Message: message, Provider: item.Provider, ProviderLabel: item.ProviderLabel,
+		Argo: actionArgoInfo(item), Resource: actionResourceInfo(item), Applied: applied,
+		InPlace: true, TemplateUpdated: result.TemplateUpdated, ResizedPods: result.Resized, SkippedPods: result.Skipped,
 	})
 }
 
@@ -237,103 +291,112 @@ func scalableKind(kind string) bool {
 	return kind == "Deployment" || kind == "StatefulSet" || kind == "Rollout"
 }
 
-func actionArgoInfo(item *argocd.Resolved) *actionArgo {
+func actionArgoInfo(item *delivery.Workload) *actionArgo {
 	return &actionArgo{
-		Application: item.App, URL: item.ArgoURL, RepoURL: item.RepoURL, RepoLink: item.RepoLink,
+		Application: item.Application, URL: item.URL, RepoURL: item.Repository, RepoLink: item.RepositoryLink,
 		Path: item.Path, Revision: item.Revision, SyncStatus: item.SyncStatus, HealthStatus: item.HealthStatus,
 		AutoSync: item.AutoSync, SelfHeal: item.SelfHeal,
 	}
 }
 
-func actionResourceInfo(item *argocd.Resolved) *actionResource {
+func actionResourceInfo(item *delivery.Workload) *actionResource {
 	return &actionResource{
 		Cluster: item.Cluster, Namespace: item.Namespace, Kind: item.Kind, Name: item.Name,
 		Scalable: scalableKind(item.Kind),
 	}
 }
 
-func actionCurrentInfo(live argocd.Workload) *actionCurrent {
-	var replicas *int32
-	if live.Spec.Replicas != nil {
-		v := *live.Spec.Replicas
-		replicas = &v
+func actionCurrentFromDelivery(current *delivery.Current) *actionCurrent {
+	if current == nil {
+		return nil
 	}
-	out := &actionCurrent{Replicas: replicas, Containers: make([]actionContainer, 0, len(live.Spec.Template.Spec.Containers))}
-	for _, c := range live.Spec.Template.Spec.Containers {
+	out := &actionCurrent{Replicas: current.Replicas, Containers: make([]actionContainer, 0, len(current.Containers))}
+	for _, container := range current.Containers {
 		out.Containers = append(out.Containers, actionContainer{
-			Name:            c.Name,
-			CPURequest:      argocd.ParseCPU(c.Resources.Requests["cpu"]),
-			RAMRequestBytes: argocd.ParseMemory(c.Resources.Requests["memory"]),
-			CPULimit:        argocd.ParseCPU(c.Resources.Limits["cpu"]),
-			RAMLimitBytes:   argocd.ParseMemory(c.Resources.Limits["memory"]),
+			Name:            container.Name,
+			CPURequest:      container.CPURequest,
+			RAMRequestBytes: container.RAMRequestBytes,
+			CPULimit:        container.CPULimit,
+			RAMLimitBytes:   container.RAMLimitBytes,
 		})
 	}
 	return out
 }
 
-func actionWarning(item *argocd.Resolved) string {
-	switch {
-	case item.SelfHeal:
-		return "ArgoCD self-heal is enabled: it may revert this live change. Use a Git PR for a durable change."
-	case item.AutoSync:
-		return "ArgoCD auto-sync is enabled: a future Git change may override this live change."
-	default:
-		return ""
+func buildRightsizeTargets(current *delivery.Current, cpuCores, ramBytes float64) ([]delivery.ResizeTarget, []actionApplied, error) {
+	if current == nil || len(current.Containers) == 0 {
+		return nil, nil, fmt.Errorf("workload has no container requests to resize")
 	}
-}
-
-func buildRightsizePatch(live argocd.Workload, cpuCores, ramBytes float64) (string, []actionApplied, error) {
-	containers := live.Spec.Template.Spec.Containers
 	var totalCPU, totalRAM float64
-	for _, c := range containers {
-		totalCPU += argocd.ParseCPU(c.Resources.Requests["cpu"])
-		totalRAM += argocd.ParseMemory(c.Resources.Requests["memory"])
+	for _, container := range current.Containers {
+		totalCPU += container.CPURequest
+		totalRAM += container.RAMRequestBytes
 	}
 	if totalCPU <= 0 {
-		return "", nil, fmt.Errorf("workload has no CPU requests to resize")
+		return nil, nil, fmt.Errorf("workload has no CPU requests to resize")
 	}
 	if totalRAM <= 0 {
-		return "", nil, fmt.Errorf("workload has no memory requests to resize")
+		return nil, nil, fmt.Errorf("workload has no memory requests to resize")
 	}
 	cpuFactor := cpuCores / totalCPU
 	ramFactor := ramBytes / totalRAM
-	ops := make([]map[string]any, 0, len(containers))
-	applied := make([]actionApplied, 0, len(containers))
-	for i, c := range containers {
-		requests := make(map[string]string, len(c.Resources.Requests)+2)
-		for key, value := range c.Resources.Requests {
-			requests[key] = value
+	targets := make([]delivery.ResizeTarget, 0, len(current.Containers))
+	applied := make([]actionApplied, 0, len(current.Containers))
+	for _, container := range current.Containers {
+		newCPU := container.CPURequest * cpuFactor
+		newRAM := container.RAMRequestBytes * ramFactor
+		if container.CPULimit > 0 && newCPU > container.CPULimit {
+			return nil, nil, fmt.Errorf("container %s: new CPU request exceeds its limit", container.Name)
 		}
-		newCPU := argocd.ParseCPU(c.Resources.Requests["cpu"]) * cpuFactor
-		newRAM := argocd.ParseMemory(c.Resources.Requests["memory"]) * ramFactor
-		if c.Resources.Requests["cpu"] != "" {
-			if limit := argocd.ParseCPU(c.Resources.Limits["cpu"]); limit > 0 && newCPU > limit {
-				return "", nil, fmt.Errorf("container %s: new CPU request exceeds its limit", c.Name)
-			}
-			requests["cpu"] = argocd.FormatCPU(newCPU)
+		if container.RAMLimitBytes > 0 && newRAM > container.RAMLimitBytes {
+			return nil, nil, fmt.Errorf("container %s: new memory request exceeds its limit", container.Name)
 		}
-		if c.Resources.Requests["memory"] != "" {
-			if limit := argocd.ParseMemory(c.Resources.Limits["memory"]); limit > 0 && newRAM > limit {
-				return "", nil, fmt.Errorf("container %s: new memory request exceeds its limit", c.Name)
-			}
-			requests["memory"] = argocd.FormatMemory(newRAM)
-		}
-		resources := map[string]any{"requests": requests}
-		if len(c.Resources.Limits) > 0 {
-			resources["limits"] = c.Resources.Limits
-		}
-		ops = append(ops, map[string]any{
-			"op":    "add",
-			"path":  fmt.Sprintf("/spec/template/spec/containers/%d/resources", i),
-			"value": resources,
+		targets = append(targets, delivery.ResizeTarget{
+			Name:            container.Name,
+			CPURequest:      newCPU,
+			RAMRequestBytes: newRAM,
 		})
 		applied = append(applied, actionApplied{
-			Name: c.Name, CPURequest: newCPU, RAMRequestBytes: newRAM,
+			Name:            container.Name,
+			CPURequest:      newCPU,
+			RAMRequestBytes: newRAM,
 		})
+	}
+	return targets, applied, nil
+}
+
+func buildRightsizePatch(current *delivery.Current, targets []delivery.ResizeTarget) (string, error) {
+	targetByName := make(map[string]delivery.ResizeTarget, len(targets))
+	for _, target := range targets {
+		targetByName[target.Name] = target
+	}
+	ops := make([]map[string]any, 0, len(targets)*2)
+	for i, container := range current.Containers {
+		target, ok := targetByName[container.Name]
+		if !ok {
+			continue
+		}
+		if container.CPURequest > 0 {
+			ops = append(ops, map[string]any{
+				"op":    "add",
+				"path":  fmt.Sprintf("/spec/template/spec/containers/%d/resources/requests/cpu", i),
+				"value": argocd.FormatCPU(target.CPURequest),
+			})
+		}
+		if container.RAMRequestBytes > 0 {
+			ops = append(ops, map[string]any{
+				"op":    "add",
+				"path":  fmt.Sprintf("/spec/template/spec/containers/%d/resources/requests/memory", i),
+				"value": argocd.FormatMemory(target.RAMRequestBytes),
+			})
+		}
+	}
+	if len(ops) == 0 {
+		return "", fmt.Errorf("workload has no container requests to resize")
 	}
 	patch, err := json.Marshal(ops)
 	if err != nil {
-		return "", nil, fmt.Errorf("encode rightsize patch: %w", err)
+		return "", fmt.Errorf("encode rightsize patch: %w", err)
 	}
-	return string(patch), applied, nil
+	return string(patch), nil
 }

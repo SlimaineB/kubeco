@@ -113,9 +113,32 @@ func (c *Client) GetResource(ctx context.Context, app string, ref ResourceRef) (
 }
 
 func (c *Client) PatchResource(ctx context.Context, app string, ref ResourceRef, patchType, patch string) error {
-	body := PatchRequest{Patch: patch, PatchType: patchType, Target: ref}
+	query := url.Values{}
+	query.Set("namespace", ref.Namespace)
+	query.Set("resourceName", ref.Name)
+	query.Set("version", ref.Version)
+	query.Set("kind", ref.Kind)
+	query.Set("group", ref.Group)
+	query.Set("patchType", normalizePatchType(patchType))
+	encoded, err := json.Marshal(patch)
+	if err != nil {
+		return fmt.Errorf("encode argocd patch: %w", err)
+	}
 	path := "/api/v1/applications/" + url.PathEscape(app) + "/resource"
-	return c.do(ctx, http.MethodPost, path, nil, body, nil)
+	return c.do(ctx, http.MethodPost, path, query, json.RawMessage(encoded), nil)
+}
+
+func normalizePatchType(patchType string) string {
+	switch strings.ToLower(strings.TrimSpace(patchType)) {
+	case "", "merge", "merge-patch", "application/merge-patch+json":
+		return "application/merge-patch+json"
+	case "json", "json-patch", "application/json-patch+json":
+		return "application/json-patch+json"
+	case "strategic", "strategic-merge", "application/strategic-merge-patch+json":
+		return "application/strategic-merge-patch+json"
+	default:
+		return patchType
+	}
 }
 
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body any, out any) error {

@@ -35,6 +35,7 @@ type Config struct {
 	Collector  CollectorConfig  `yaml:"collector"`
 	Alerts     AlertsConfig     `yaml:"alerts"`
 	ArgoCD     ArgoCDConfig     `yaml:"argocd"`
+	Direct     DirectConfig     `yaml:"direct"`
 }
 
 type ServerConfig struct {
@@ -98,6 +99,14 @@ type ArgoCDConfig struct {
 	Timeout         Duration          `yaml:"timeout"`
 	RefreshInterval Duration          `yaml:"refresh_interval"`
 	ClusterMap      map[string]string `yaml:"cluster_map"`
+}
+
+type DirectConfig struct {
+	Enabled       bool   `yaml:"enabled"`
+	Kubeconfig    string `yaml:"kubeconfig"`
+	Context       string `yaml:"context"`
+	ClusterID     string `yaml:"cluster_id"`
+	InPlaceResize bool   `yaml:"in_place_resize"`
 }
 
 func Default() *Config {
@@ -197,6 +206,15 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("KUBECO_ARGOCD_CLUSTER_MAP"); v != "" {
 		cfg.ArgoCD.ClusterMap = parseClusterMap(v)
+	}
+	if v := os.Getenv("KUBECO_DIRECT_ENABLED"); v != "" {
+		cfg.Direct.Enabled = v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
+	}
+	if v := os.Getenv("KUBECO_DIRECT_CLUSTER_ID"); v != "" {
+		cfg.Direct.ClusterID = v
+	}
+	if v := os.Getenv("KUBECO_DIRECT_IN_PLACE_RESIZE"); v != "" {
+		cfg.Direct.InPlaceResize = v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
 	}
 }
 

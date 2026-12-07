@@ -18,6 +18,7 @@ import (
 	"github.com/slim/kubeco/internal/argocd"
 	"github.com/slim/kubeco/internal/collector"
 	"github.com/slim/kubeco/internal/config"
+	"github.com/slim/kubeco/internal/delivery"
 	"github.com/slim/kubeco/internal/scheduler"
 	"github.com/slim/kubeco/internal/storage/clickhouse"
 	"github.com/slim/kubeco/internal/version"
@@ -110,10 +111,14 @@ func runService(cmd string, args []string) error {
 	if argoManager.Enabled() {
 		logger.Info("argoCD integration enabled", "url", argoCfg.URL)
 	}
+	deliveryService, err := newDeliveryService(cfg.Direct, argoManager, logger)
+	if err != nil {
+		return err
+	}
 
 	switch cmd {
 	case "server":
-		return api.New(cfg.Server, store, argoManager, cfg.ArgoCD, logger).Run(ctx)
+		return api.New(cfg.Server, store, argoManager, deliveryService, cfg.ArgoCD, logger).Run(ctx)
 	case "collector":
 		col := collector.New(cfg.Collector, store, logger)
 		if *once {
@@ -121,18 +126,18 @@ func runService(cmd string, args []string) error {
 		}
 		return col.Run(ctx)
 	default:
-		return runAll(ctx, cfg, store, argoManager, logger)
+		return runAll(ctx, cfg, store, argoManager, deliveryService, logger)
 	}
 }
 
-func runAll(ctx context.Context, cfg *config.Config, store *clickhouse.Store, argoManager *argocd.Manager, logger *slog.Logger) error {
+func runAll(ctx context.Context, cfg *config.Config, store *clickhouse.Store, argoManager *argocd.Manager, deliveryService *delivery.Service, logger *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 5)
 
-	server := api.New(cfg.Server, store, argoManager, cfg.ArgoCD, logger)
+	server := api.New(cfg.Server, store, argoManager, deliveryService, cfg.ArgoCD, logger)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -154,8 +159,8 @@ func runAll(ctx context.Context, cfg *config.Config, store *clickhouse.Store, ar
 		logger.Warn("no collector clusters configured; API will serve existing data only")
 	}
 
-	if argoManager != nil {
-		workloadScheduler := scheduler.New(store, argoManager, logger, time.Minute)
+	if deliveryService.Enabled() {
+		workloadScheduler := scheduler.New(store, deliveryService, logger, time.Minute)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -163,7 +168,7 @@ func runAll(ctx context.Context, cfg *config.Config, store *clickhouse.Store, ar
 				errCh <- fmt.Errorf("scheduler: %w", err)
 			}
 		}()
-		logger.Info("workload scheduler enabled", "argocd", argoManager.Enabled())
+		logger.Info("workload scheduler enabled", "providers", deliveryService.Enabled())
 	}
 
 	if cfg.Alerts.Enabled {
@@ -195,6 +200,19 @@ func runAll(ctx context.Context, cfg *config.Config, store *clickhouse.Store, ar
 	wg.Wait()
 	logger.Info("kubeco stopped")
 	return nil
+}
+
+func newDeliveryService(cfg config.DirectConfig, argoManager *argocd.Manager, logger *slog.Logger) (*delivery.Service, error) {
+	providers := []delivery.Provider{delivery.NewArgoCDProvider(argoManager)}
+	direct, err := delivery.NewDirectProvider(cfg, logger)
+	if err != nil {
+		return nil, fmt.Errorf("direct provider: %w", err)
+	}
+	if direct != nil {
+		providers = append(providers, direct)
+		logger.Info("direct workload provider enabled", "cluster", cfg.ClusterID)
+	}
+	return delivery.New(providers...), nil
 }
 
 func newLogger(level string) *slog.Logger {

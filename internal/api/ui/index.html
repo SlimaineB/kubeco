@@ -28,12 +28,14 @@
   </div>
 
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22l5-12 5 9 4-5 6 8"/></svg>
-      </span>
-      <span class="brand-name">kubeco</span>
-      <span class="brand-tag">cost × carbon</span>
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22l5-12 5 9 4-5 6 8"/></svg>
+        </span>
+        <span class="brand-name">kubeco</span>
+        <span class="brand-tag">cost × carbon</span>
+      </div>
     </div>
     <div class="topbar-right">
       <button class="theme-toggle" id="theme-toggle" type="button" title="Switch light / dark" aria-label="Switch light or dark theme">
@@ -45,8 +47,30 @@
     </div>
   </header>
 
-  <main class="page">
-    <section class="hero">
+  <div class="workspace">
+    <nav class="rail rail-left" id="mainnav-left" role="tablist" aria-label="Analyze">
+      <span class="rail-label"><i></i>analyze</span>
+      <div class="rail-well">
+        <button class="rail-item on" data-view="overview" role="tab" aria-selected="true" aria-label="Overview" title="Overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>Overview</span>
+        </button>
+        <button class="rail-item" data-view="history" role="tab" aria-selected="false" aria-label="History" title="History">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+          <span>History</span>
+        </button>
+        <button class="rail-item" data-view="eco" role="tab" aria-selected="false" aria-label="Impact" title="Impact">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 4.5C11 4.5 5.5 9 5.5 15.5c0 2.2 1.3 4 3.5 4 6.5 0 10.5-5.5 10.5-15z"/><path d="M8.5 17c2.3-3.8 5-6.1 8.5-7.6"/></svg>
+          <span>Impact</span>
+        </button>
+        <button class="rail-item" data-view="efficiency" role="tab" aria-selected="false" aria-label="Waste" title="Waste">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 21 20H3L12 3.5z"/><path d="M12 9v4.5"/><path d="M12 17h.01"/></svg>
+          <span>Waste</span>
+        </button>
+      </div>
+    </nav>
+    <main class="page">
+      <section class="hero">
       <div class="hero-heading">
         <p class="eyebrow">kubernetes spend × footprint</p>
         <h1>Spend <span>clarity</span></h1>
@@ -54,6 +78,7 @@
       </div>
       <div class="hero-actions">
         <div class="segmented" id="window-tabs" role="tablist" aria-label="Time window">
+          <button data-window="10m" role="tab">10m</button>
           <button data-window="1h" role="tab">1h</button>
           <button data-window="6h" role="tab">6h</button>
           <button data-window="24h" role="tab" class="on" aria-selected="true">24h</button>
@@ -69,17 +94,6 @@
         </button>
       </div>
     </section>
-
-    <nav class="mainnav" id="mainnav" role="tablist" aria-label="Views">
-      <button data-view="overview" class="on" role="tab" aria-selected="true">Overview</button>
-      <button data-view="history" role="tab" aria-selected="false">History</button>
-      <button data-view="efficiency" role="tab" aria-selected="false">Waste</button>
-      <button data-view="eco" role="tab" aria-selected="false">Impact</button>
-      <button data-view="assets" role="tab" aria-selected="false">Assets</button>
-      <button data-view="savings" role="tab" aria-selected="false">Savings</button>
-      <button data-view="budgets" role="tab" aria-selected="false">Budgets</button>
-      <button data-view="config" role="tab" aria-selected="false">Settings</button>
-    </nav>
 
     <div class="error" id="error" hidden></div>
 
@@ -109,7 +123,9 @@
         <span>Cluster</span>
         <select id="cluster"><option value="">All clusters</option></select>
       </label>
+      <div class="filters-summary" id="filters-summary" hidden></div>
       <span class="updated" id="updated">waiting for data…</span>
+      <button class="filters-toggle" id="filters-toggle" type="button" aria-expanded="true">Hide filters</button>
     </section>
 
     <section class="view" data-view="overview" id="view-overview">
@@ -134,7 +150,13 @@
     <section class="panel bubble-panel">
       <div class="panel-head">
         <div><span class="kicker">at a glance</span><h2>Biggest spend</h2></div>
-        <span class="panel-meta" id="overview-bubble-meta">—</span>
+        <div class="panel-tools">
+          <span class="panel-meta" id="overview-bubble-meta">—</span>
+          <div class="bubble-toggle" role="tablist" aria-label="Display mode">
+            <button class="on" type="button" data-bubble-mode="bubbles" data-bubble-target="overview-bubbles" role="tab" aria-selected="true">Bubbles</button>
+            <button type="button" data-bubble-mode="list" data-bubble-target="overview-bubbles" role="tab" aria-selected="false">List</button>
+          </div>
+        </div>
       </div>
       <div class="bubble-map" id="overview-bubbles" role="img" aria-label="Bubble map of biggest spend"></div>
       <p class="bubble-note">Bubble size = spend · click a bubble to drill down</p>
@@ -156,10 +178,11 @@
               <th class="num sortable" data-sort-table="breakdown" data-sort="pvCost">Storage</th>
               <th class="num sortable" data-sort-table="breakdown" data-sort="networkCost">Network</th>
               <th class="share-col">Share</th>
+              <th class="action-col col-actions-detail">Actions</th>
             </tr>
           </thead>
           <tbody id="breakdown-body">
-            <tr><td colspan="7" class="empty">Loading costs…</td></tr>
+            <tr><td colspan="8" class="empty">Loading costs…</td></tr>
           </tbody>
         </table>
       </div>
@@ -256,7 +279,13 @@
       <section class="panel bubble-panel">
         <div class="panel-head">
           <div><span class="kicker">at a glance</span><h2>Biggest waste</h2></div>
+          <div class="panel-tools">
           <span class="panel-meta" id="efficiency-bubble-meta">—</span>
+          <div class="bubble-toggle" role="tablist" aria-label="Display mode">
+            <button class="on" type="button" data-bubble-mode="bubbles" data-bubble-target="efficiency-bubbles" role="tab" aria-selected="true">Bubbles</button>
+            <button type="button" data-bubble-mode="list" data-bubble-target="efficiency-bubbles" role="tab" aria-selected="false">List</button>
+          </div>
+        </div>
         </div>
         <div class="bubble-map" id="efficiency-bubbles" role="img" aria-label="Bubble map of biggest waste"></div>
         <p class="bubble-note">Bubble size = waste cost · click a bubble to drill down</p>
@@ -273,10 +302,10 @@
                 <th class="sortable" data-sort-table="efficiency" data-sort="name">Name</th>
                 <th class="num sortable" data-sort-table="efficiency" data-sort="totalCost">Total</th>
                 <th class="num sortable" data-sort-table="efficiency" data-sort="wasteCost">Waste</th>
-                <th class="num sortable" data-sort-table="efficiency" data-sort="cpuRequestHours">CPU req</th>
-                <th class="num sortable" data-sort-table="efficiency" data-sort="cpuUsageHours">CPU used</th>
-                <th class="num sortable" data-sort-table="efficiency" data-sort="ramRequestHours">RAM req</th>
-                <th class="num sortable" data-sort-table="efficiency" data-sort="ramUsageHours">RAM used</th>
+                <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="cpuRequestHours" title="Average CPU requests over the selected window">CPU req avg</th>
+                <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="cpuUsageHours">CPU used</th>
+                <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="ramRequestHours" title="Average RAM requests over the selected window">RAM req avg</th>
+                <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="ramUsageHours">RAM used</th>
                 <th class="num sortable" data-sort-table="efficiency" data-sort="cpuEfficiency">CPU eff</th>
                 <th class="num sortable" data-sort-table="efficiency" data-sort="ramEfficiency">RAM eff</th>
                 <th class="share-col sortable" data-sort-table="efficiency" data-sort="totalEfficiency">Total eff</th>
@@ -337,7 +366,13 @@
       <section class="panel bubble-panel">
         <div class="panel-head">
           <div><span class="kicker">at a glance</span><h2>Biggest carbon footprint</h2></div>
+          <div class="panel-tools">
           <span class="panel-meta" id="eco-bubble-meta">—</span>
+          <div class="bubble-toggle" role="tablist" aria-label="Display mode">
+            <button class="on" type="button" data-bubble-mode="bubbles" data-bubble-target="eco-bubbles" role="tab" aria-selected="true">Bubbles</button>
+            <button type="button" data-bubble-mode="list" data-bubble-target="eco-bubbles" role="tab" aria-selected="false">List</button>
+          </div>
+        </div>
         </div>
         <div class="bubble-map" id="eco-bubbles" role="img" aria-label="Bubble map of biggest carbon footprint"></div>
         <p class="bubble-note">Bubble size = estimated CO₂e · click a bubble to drill down</p>
@@ -358,10 +393,11 @@
                 <th class="num sortable" data-sort-table="eco" data-sort="carbonKg">CO₂e</th>
                 <th class="num sortable" data-sort-table="eco" data-sort="waterLiters">Water</th>
                 <th class="share-col sortable" data-sort-table="eco" data-sort="treeYears">Trees</th>
+                <th class="action-col col-actions-detail">Actions</th>
               </tr>
             </thead>
             <tbody id="eco-body">
-              <tr><td colspan="7" class="empty">Loading impact…</td></tr>
+              <tr><td colspan="8" class="empty">Loading impact…</td></tr>
             </tbody>
           </table>
         </div>
@@ -385,7 +421,13 @@
         <section class="panel bubble-panel">
           <div class="panel-head">
             <div><span class="kicker">at a glance</span><h2>Biggest nodes</h2></div>
-            <span class="panel-meta" id="assets-bubble-meta">—</span>
+            <div class="panel-tools">
+          <span class="panel-meta" id="assets-bubble-meta">—</span>
+          <div class="bubble-toggle" role="tablist" aria-label="Display mode">
+            <button class="on" type="button" data-bubble-mode="bubbles" data-bubble-target="assets-bubbles" role="tab" aria-selected="true">Bubbles</button>
+            <button type="button" data-bubble-mode="list" data-bubble-target="assets-bubbles" role="tab" aria-selected="false">List</button>
+          </div>
+        </div>
           </div>
           <div class="bubble-map" id="assets-bubbles" role="img" aria-label="Bubble map of biggest nodes"></div>
           <p class="bubble-note">Bubble size = node spend</p>
@@ -463,7 +505,13 @@
       <section class="panel bubble-panel">
         <div class="panel-head">
           <div><span class="kicker">at a glance</span><h2>Biggest savings</h2></div>
+          <div class="panel-tools">
           <span class="panel-meta" id="savings-bubble-meta">—</span>
+          <div class="bubble-toggle" role="tablist" aria-label="Display mode">
+            <button class="on" type="button" data-bubble-mode="bubbles" data-bubble-target="savings-bubbles" role="tab" aria-selected="true">Bubbles</button>
+            <button type="button" data-bubble-mode="list" data-bubble-target="savings-bubbles" role="tab" aria-selected="false">List</button>
+          </div>
+        </div>
         </div>
         <div class="bubble-map" id="savings-bubbles" role="img" aria-label="Bubble map of biggest savings"></div>
         <p class="bubble-note">Bubble size = monthly savings · click a bubble to inspect</p>
@@ -479,10 +527,10 @@
               <tr>
                 <th class="sortable" data-sort-table="savings" data-sort="name">Workload</th>
                 <th>Type</th>
-                <th class="num sortable" data-sort-table="savings" data-sort="currentCpuCores">CPU now</th>
-                <th class="num sortable" data-sort-table="savings" data-sort="usageCpuCores">CPU usage</th>
-                <th class="num sortable" data-sort-table="savings" data-sort="currentRamBytes">RAM now</th>
-                <th class="num sortable" data-sort-table="savings" data-sort="usageRamBytes">RAM usage</th>
+                <th class="num sortable" data-sort-table="savings" data-sort="currentCpuCores" title="Average CPU requests over the selected window">CPU avg</th>
+                <th class="num sortable col-detail" data-sort-table="savings" data-sort="usageCpuCores">CPU usage</th>
+                <th class="num sortable" data-sort-table="savings" data-sort="currentRamBytes" title="Average RAM requests over the selected window">RAM avg</th>
+                <th class="num sortable col-detail" data-sort-table="savings" data-sort="usageRamBytes">RAM usage</th>
                 <th class="num sortable" data-sort-table="savings" data-sort="windowCost">Window cost</th>
                 <th class="share-col sortable" data-sort-table="savings" data-sort="monthlySavings">Monthly savings</th>
                 <th class="action-col">Actions</th>
@@ -606,6 +654,7 @@
         <button data-config-tab="exclusions" role="tab" aria-selected="false">Exclusions</button>
         <button data-config-tab="savings" role="tab" aria-selected="false">Savings plans</button>
         <button data-config-tab="schedules" role="tab" aria-selected="false">Schedules</button>
+        <button data-config-tab="audit" role="tab" aria-selected="false">History</button>
         <button data-config-tab="argocd" role="tab" aria-selected="false">ArgoCD</button>
       </nav>
       <datalist id="label-key-list"></datalist>
@@ -789,6 +838,24 @@
           <div class="schedule-list" id="schedule-list"><div class="empty">No workload schedules configured.</div></div>
         </section>
       </div>
+      <div data-config-panel="audit" hidden>
+        <section class="panel labels-schedules">
+          <div class="panel-head">
+            <div><span class="kicker">history</span><h2>Change history</h2></div>
+            <div class="admin-head-status">
+              <span class="panel-meta" id="audit-count">—</span>
+              <button class="ghost mini" id="audit-refresh" type="button">Refresh</button>
+            </div>
+          </div>
+          <p class="settings-note">Chronological history of scale and rightsize changes, with provider, actor, target and outcome. Scheduler changes appear with actor <code>scheduler</code>.</p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>When</th><th>Actor</th><th>Provider</th><th>Action</th><th>Target</th><th>Status</th><th>Details</th></tr></thead>
+              <tbody id="audit-body"><tr><td colspan="7" class="empty">Loading audit…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
       <div data-config-panel="argocd" hidden>
         <div class="labels-grid labels-grid-two admin-grid">
           <section class="panel">
@@ -837,7 +904,29 @@
       <span>kubeco · economy × ecology for Kubernetes</span>
       <span>OpenCost → ClickHouse → kubeco</span>
     </footer>
-  </main>
+    </main>
+    <nav class="rail rail-right" id="mainnav-right" role="tablist" aria-label="Manage">
+      <span class="rail-label"><i></i>manage</span>
+      <div class="rail-well">
+        <button class="rail-item" data-view="savings" role="tab" aria-selected="false" aria-label="Savings" title="Savings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9"/><path d="M14.5 9.5c-.5-.7-1.4-1-2.5-1-1.4 0-2.5.7-2.5 1.8s1 1.5 2.5 1.7 2.5.6 2.5 1.8-1.1 1.8-2.5 1.8c-1.1 0-2-.3-2.5-1"/></svg>
+          <span>Savings</span>
+        </button>
+        <button class="rail-item" data-view="budgets" role="tab" aria-selected="false" aria-label="Budgets" title="Budgets">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l3.5-5"/><path d="M4 19h16"/></svg>
+          <span>Budgets</span>
+        </button>
+        <button class="rail-item" data-view="assets" role="tab" aria-selected="false" aria-label="Assets" title="Assets">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>
+          <span>Assets</span>
+        </button>
+        <button class="rail-item" data-view="config" role="tab" aria-selected="false" aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h2"/><path d="M10 17h10"/><circle cx="8" cy="17" r="2"/></svg>
+          <span>Settings</span>
+        </button>
+      </div>
+    </nav>
+  </div>
 
   <div class="filter-palette" id="filter-palette" hidden>
     <div class="filter-backdrop" data-filter-close></div>
@@ -894,6 +983,44 @@
       </div>
     </div>
   </div>
+
+  <div class="action-modal" id="delivery-modal" hidden>
+    <div class="action-backdrop" data-delivery-close></div>
+    <div class="action-panel" role="dialog" aria-modal="true" aria-labelledby="delivery-title">
+      <div class="action-head">
+        <div>
+          <p class="eyebrow" id="delivery-provider">delivery</p>
+          <h2 id="delivery-title">—</h2>
+          <p class="action-sub" id="delivery-sub">—</p>
+        </div>
+        <button class="ghost mini" id="delivery-close" type="button">Close</button>
+      </div>
+      <div class="action-body">
+        <div class="action-status" id="delivery-status">Resolving…</div>
+        <div class="action-argo" id="delivery-info" hidden></div>
+        <div class="action-current" id="delivery-current" hidden></div>
+        <div class="action-link-row" id="delivery-links" hidden></div>
+      </div>
+    </div>
+  </div>
+  <div class="action-modal" id="history-modal" hidden>
+    <div class="action-backdrop" data-history-close></div>
+    <div class="action-panel history-panel" role="dialog" aria-modal="true" aria-labelledby="history-title">
+      <div class="action-head">
+        <div>
+          <p class="eyebrow">change history</p>
+          <h2 id="history-title">—</h2>
+          <p class="action-sub" id="history-sub">—</p>
+        </div>
+        <button class="ghost mini" id="history-close" type="button">Close</button>
+      </div>
+      <div class="action-body">
+        <div class="action-status" id="history-status">Loading history…</div>
+        <div class="action-current" id="history-list" hidden></div>
+      </div>
+    </div>
+  </div>
+
   <script src="/static/app.js"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,8 @@ import (
 )
 
 func TestResolveAndPatch(t *testing.T) {
-	var patched PatchRequest
+	var patchBody string
+	var patchQuery url.Values
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer token" {
 			t.Fatalf("unexpected auth header %q", r.Header.Get("Authorization"))
@@ -27,9 +29,8 @@ func TestResolveAndPatch(t *testing.T) {
 			io.WriteString(w, `{"items":[{"group":"apps","version":"v1","kind":"Deployment","namespace":"web","name":"web","liveState":"{\"metadata\":{\"name\":\"web\",\"namespace\":\"web\"},\"spec\":{\"replicas\":2,\"template\":{\"spec\":{\"containers\":[{\"name\":\"app\",\"resources\":{\"requests\":{\"cpu\":\"500m\",\"memory\":\"256Mi\"},\"limits\":{\"cpu\":\"1\",\"memory\":\"512Mi\"}}}]}}}}"}]}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/applications/web-app/resource":
 			data, _ := io.ReadAll(r.Body)
-			if err := json.Unmarshal(data, &patched); err != nil {
-				t.Fatalf("decode patch: %v", err)
-			}
+			patchBody = string(data)
+			patchQuery = r.URL.Query()
 			io.WriteString(w, `{"manifest":"{}"}`)
 		default:
 			http.NotFound(w, r)
@@ -65,8 +66,20 @@ func TestResolveAndPatch(t *testing.T) {
 	if err := resolver.Patch(context.Background(), resolved, "merge", `{"spec":{"replicas":0}}`); err != nil {
 		t.Fatalf("patch: %v", err)
 	}
-	if patched.PatchType != "merge" || patched.Target.Name != "web" || !strings.Contains(patched.Patch, `"replicas":0`) {
-		t.Fatalf("unexpected patch request: %+v", patched)
+	var decoded string
+	if err := json.Unmarshal([]byte(patchBody), &decoded); err != nil {
+		t.Fatalf("patch body is not a JSON string: %v (%q)", err, patchBody)
+	}
+	if patchQuery.Get("patchType") != "application/merge-patch+json" ||
+		patchQuery.Get("namespace") != "web" ||
+		patchQuery.Get("resourceName") != "web" ||
+		patchQuery.Get("version") != "v1" ||
+		patchQuery.Get("kind") != "Deployment" ||
+		patchQuery.Get("group") != "apps" {
+		t.Fatalf("unexpected patch query: %v", patchQuery)
+	}
+	if !strings.Contains(decoded, `"replicas":0`) {
+		t.Fatalf("unexpected patch body: %q", decoded)
 	}
 }
 

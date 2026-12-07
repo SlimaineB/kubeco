@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/slim/kubeco/internal/argocd"
+	"github.com/slim/kubeco/internal/delivery"
 	"github.com/slim/kubeco/internal/model"
 )
 
@@ -20,22 +20,27 @@ func (f fakeStore) GetWorkloadSchedules(context.Context) ([]model.WorkloadSchedu
 	return f.schedules, nil
 }
 
-type fakeResolver struct {
+func (f fakeStore) InsertActionAudit(context.Context, model.ActionAudit) error {
+	return nil
+}
+
+type fakeDelivery struct {
 	replicas int32
 	patches  []int32
 }
 
-func (f *fakeResolver) Resolve(context.Context, string, string, string, string) (*argocd.Resolved, error) {
-	return &argocd.Resolved{App: "app", Kind: "Deployment", Name: "web"}, nil
+func (f *fakeDelivery) Enabled() bool { return true }
+
+func (f *fakeDelivery) Resolve(context.Context, string, string, string, string) (*delivery.Workload, error) {
+	replicas := f.replicas
+	return &delivery.Workload{
+		Provider: "argocd", ProviderLabel: "ArgoCD", Application: "app",
+		Cluster: "k3s", Namespace: "apps", Kind: "Deployment", Name: "web",
+		Current: &delivery.Current{Replicas: &replicas},
+	}, nil
 }
 
-func (f *fakeResolver) Workload(context.Context, *argocd.Resolved) (argocd.Workload, string, error) {
-	var workload argocd.Workload
-	workload.Spec.Replicas = &f.replicas
-	return workload, "", nil
-}
-
-func (f *fakeResolver) Patch(_ context.Context, _ *argocd.Resolved, _ string, patch string) error {
+func (f *fakeDelivery) Patch(_ context.Context, _ *delivery.Workload, _ string, patch string) error {
 	var body struct {
 		Spec struct {
 			Replicas int32 `json:"replicas"`
@@ -66,7 +71,7 @@ func TestReconcileScalesDownAndUp(t *testing.T) {
 	schedule.OperatingEnd = "18:00"
 	schedule.OperatingTimezone = "Europe/Paris"
 
-	resolver := &fakeResolver{replicas: 2}
+	resolver := &fakeDelivery{replicas: 2}
 	s := New(fakeStore{schedules: []model.WorkloadSchedule{schedule}}, resolver, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Minute)
 
 	mondayNoon := time.Date(2026, 12, 7, 12, 0, 0, 0, paris)
@@ -90,7 +95,7 @@ func TestReconcileScalesDownAndUp(t *testing.T) {
 func TestReconcileIgnoresDisabled(t *testing.T) {
 	schedule := model.DefaultWorkloadSchedule()
 	schedule.Enabled = false
-	resolver := &fakeResolver{replicas: 2}
+	resolver := &fakeDelivery{replicas: 2}
 	s := New(fakeStore{schedules: []model.WorkloadSchedule{schedule}}, resolver, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Minute)
 	s.Reconcile(context.Background(), time.Now())
 	if len(resolver.patches) != 0 {

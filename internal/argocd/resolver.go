@@ -3,6 +3,7 @@ package argocd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -12,6 +13,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+var ErrNotFound = errors.New("argoCD application not found")
 
 var workloadKinds = map[string]bool{
 	"Deployment":  true,
@@ -65,6 +68,20 @@ func NewResolver(client *Client, ttl time.Duration, logger *slog.Logger) *Resolv
 	return &Resolver{client: client, logger: logger, ttl: ttl}
 }
 
+func (r *Resolver) List(ctx context.Context) ([]Resolved, error) {
+	if r == nil {
+		return nil, fmt.Errorf("argoCD integration is not configured")
+	}
+	if err := r.ensure(ctx); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]Resolved, len(r.items))
+	copy(out, r.items)
+	return out, nil
+}
+
 func (r *Resolver) Resolve(ctx context.Context, cluster, namespace, workload, kind string) (*Resolved, error) {
 	if r == nil {
 		return nil, fmt.Errorf("argoCD integration is not configured")
@@ -84,7 +101,7 @@ func (r *Resolver) Resolve(ctx context.Context, cluster, namespace, workload, ki
 		matches = append(matches, item)
 	}
 	if len(matches) == 0 {
-		return nil, fmt.Errorf("no ArgoCD application found for %s/%s", namespace, workload)
+		return nil, fmt.Errorf("%w for %s/%s", ErrNotFound, namespace, workload)
 	}
 	preferred := matches[0]
 	best := kindPriority[preferred.Kind]

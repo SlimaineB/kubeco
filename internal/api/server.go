@@ -11,29 +11,32 @@ import (
 
 	"github.com/slim/kubeco/internal/argocd"
 	"github.com/slim/kubeco/internal/config"
+	"github.com/slim/kubeco/internal/delivery"
 	"github.com/slim/kubeco/internal/metrics"
 	"github.com/slim/kubeco/internal/storage/clickhouse"
 	"github.com/slim/kubeco/internal/version"
 )
 
 type Server struct {
-	cfg     config.ServerConfig
-	envArgo config.ArgoCDConfig
-	store   *clickhouse.Store
-	argo    *argocd.Manager
-	logger  *slog.Logger
-	mux     *http.ServeMux
-	http    *http.Server
+	cfg      config.ServerConfig
+	envArgo  config.ArgoCDConfig
+	store    *clickhouse.Store
+	argo     *argocd.Manager
+	delivery *delivery.Service
+	logger   *slog.Logger
+	mux      *http.ServeMux
+	http     *http.Server
 }
 
-func New(cfg config.ServerConfig, store *clickhouse.Store, argo *argocd.Manager, envArgo config.ArgoCDConfig, logger *slog.Logger) *Server {
+func New(cfg config.ServerConfig, store *clickhouse.Store, argo *argocd.Manager, deliverySvc *delivery.Service, envArgo config.ArgoCDConfig, logger *slog.Logger) *Server {
 	s := &Server{
-		cfg:     cfg,
-		envArgo: envArgo,
-		store:   store,
-		argo:    argo,
-		logger:  logger,
-		mux:     http.NewServeMux(),
+		cfg:      cfg,
+		envArgo:  envArgo,
+		store:    store,
+		argo:     argo,
+		delivery: deliverySvc,
+		logger:   logger,
+		mux:      http.NewServeMux(),
 	}
 	s.routes()
 	s.http = &http.Server{
@@ -58,6 +61,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/assets/nodes", s.handleNodes)
 	s.mux.HandleFunc("GET /api/v1/assets/pvs", s.handlePVs)
 	s.mux.HandleFunc("GET /api/v1/savings", s.handleSavings)
+	s.mux.HandleFunc("GET /api/v1/delivery/workloads", s.handleDeliveryWorkloads)
 	s.mux.HandleFunc("GET /api/v1/actions/preview", s.handleActionPreview)
 	s.mux.HandleFunc("POST /api/v1/actions/scale", s.handleActionScale)
 	s.mux.HandleFunc("POST /api/v1/actions/rightsize", s.handleActionRightsize)
@@ -86,6 +90,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/v1/budgets/{id}", s.handleDeleteBudget)
 
 	s.mux.HandleFunc("GET /api/v1/alerts", s.handleListAlerts)
+	s.mux.HandleFunc("GET /api/v1/history/actions", s.handleListActionAudits)
+	s.mux.HandleFunc("GET /api/v1/audit/actions", s.handleListActionAudits)
 
 	s.routesUI()
 }

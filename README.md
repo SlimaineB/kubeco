@@ -207,7 +207,7 @@ missing (when the ClickHouse user has permission).
 | `DELETE` | `/api/v1/admin/argocd` | Reset stored ArgoCD settings to environment/config values |
 | `GET` | `/api/v1/actions/preview` | Resolve a workload through ArgoCD (`cluster`, `namespace`, `workload`, optional `kind`) |
 | `POST` | `/api/v1/actions/scale` | Scale a Deployment/StatefulSet/Rollout through ArgoCD |
-| `POST` | `/api/v1/actions/rightsize` | Patch container requests through ArgoCD |
+| `POST` | `/api/v1/actions/rightsize` | Patch workload templates; direct provider can resize standalone pods in place when `direct.in_place_resize` is enabled |
 | `GET` | `/api/v1/budgets` | List budgets |
 | `POST` | `/api/v1/budgets` | Create/update a budget |
 | `DELETE` | `/api/v1/budgets/{id}` | Delete a budget |
@@ -215,7 +215,7 @@ missing (when the ClickHouse user has permission).
 
 Query parameters for `/costs`, `/summary`, `/efficiency`, `/savings` and `/eco`:
 
-- `window` — relative window (`1h`, `24h`, `7d`, `30d`), default `24h`
+- `window` — relative window (`10m`, `1h`, `6h`, `24h`, `7d`, `30d`), default `24h`
 - `from` / `to` — RFC3339 bounds or `YYYY-MM-DD`
 - `step` — bucket size (`5m`, `1h`, `1d`) or `auto`
 - `groupBy` — comma list of `cluster`, `namespace`, `workload`, `workload_kind`,
@@ -450,6 +450,28 @@ Build an image:
 ```bash
 docker build --target kubeco -t kubeco:dev .
 ```
+
+### Published images
+
+The `Publish images` workflow builds multi-arch images on pushes to `main`,
+`v*` tags, and manual runs:
+
+| Image | Docker target |
+| --- | --- |
+| `ghcr.io/slimaineb/kubeco` | `kubeco` |
+| `ghcr.io/slimaineb/kubeco-mock-opencost` | `mock` |
+
+`main` publishes `latest`; tags also publish semver aliases and `sha-*` tags.
+Use the API image from Helm values:
+
+```yaml
+image:
+  repository: ghcr.io/slimaineb/kubeco
+  tag: latest
+```
+
+If the GHCR package stays private, add an `imagePullSecret` or make the package
+public in its GitHub package settings.
 
 Run with ClickHouse reachable over the network:
 

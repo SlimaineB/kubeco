@@ -5,24 +5,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/slim/kubeco/internal/argocd"
+	"github.com/slim/kubeco/internal/delivery"
 	"github.com/slim/kubeco/internal/model"
 )
 
-func TestBuildRightsizePatchScalesContainersProportionally(t *testing.T) {
-	live := argocd.Workload{}
-	live.Spec.Template.Spec.Containers = []argocd.Container{
-		{Name: "app", Resources: argocd.Resources{
-			Requests: map[string]string{"cpu": "500m", "memory": "256Mi"},
-			Limits:   map[string]string{"cpu": "1", "memory": "512Mi"},
-		}},
-		{Name: "sidecar", Resources: argocd.Resources{
-			Requests: map[string]string{"cpu": "100m", "memory": "64Mi"},
-		}},
-	}
-	patch, applied, err := buildRightsizePatch(live, 0.3, 160*1024*1024)
+func TestBuildRightsizeTargetsScalesContainersProportionally(t *testing.T) {
+	current := &delivery.Current{Containers: []delivery.Container{
+		{Name: "app", CPURequest: 0.5, RAMRequestBytes: 256 * 1024 * 1024, CPULimit: 1, RAMLimitBytes: 512 * 1024 * 1024},
+		{Name: "sidecar", CPURequest: 0.1, RAMRequestBytes: 64 * 1024 * 1024},
+	}}
+	targets, applied, err := buildRightsizeTargets(current, 0.3, 160*1024*1024)
 	if err != nil {
-		t.Fatalf("build patch: %v", err)
+		t.Fatalf("build targets: %v", err)
 	}
 	if len(applied) != 2 {
 		t.Fatalf("unexpected applied containers: %+v", applied)
@@ -33,25 +27,24 @@ func TestBuildRightsizePatchScalesContainersProportionally(t *testing.T) {
 	if applied[1].CPURequest != 0.05 || applied[1].RAMRequestBytes != 32*1024*1024 {
 		t.Fatalf("unexpected sidecar targets: %+v", applied[1])
 	}
+	patch, err := buildRightsizePatch(current, targets)
+	if err != nil {
+		t.Fatalf("build patch: %v", err)
+	}
 	var ops []map[string]any
 	if err := json.Unmarshal([]byte(patch), &ops); err != nil {
 		t.Fatalf("decode patch: %v", err)
 	}
-	if len(ops) != 2 || ops[0]["op"] != "add" || ops[0]["path"] != "/spec/template/spec/containers/0/resources" {
+	if len(ops) != 4 || ops[0]["op"] != "add" || ops[0]["path"] != "/spec/template/spec/containers/0/resources/requests/cpu" {
 		t.Fatalf("unexpected patch ops: %+v", ops)
 	}
 }
 
-func TestBuildRightsizePatchRejectsLimitOverflow(t *testing.T) {
-	live := argocd.Workload{}
-	live.Spec.Template.Spec.Containers = []argocd.Container{{
-		Name: "app",
-		Resources: argocd.Resources{
-			Requests: map[string]string{"cpu": "500m", "memory": "256Mi"},
-			Limits:   map[string]string{"cpu": "600m", "memory": "512Mi"},
-		},
-	}}
-	if _, _, err := buildRightsizePatch(live, 1, 256*1024*1024); err == nil {
+func TestBuildRightsizeTargetsRejectsLimitOverflow(t *testing.T) {
+	current := &delivery.Current{Containers: []delivery.Container{{
+		Name: "app", CPURequest: 0.5, RAMRequestBytes: 256 * 1024 * 1024, CPULimit: 0.6, RAMLimitBytes: 512 * 1024 * 1024,
+	}}}
+	if _, _, err := buildRightsizeTargets(current, 1, 256*1024*1024); err == nil {
 		t.Fatal("expected limit overflow error")
 	}
 }

@@ -51,6 +51,20 @@ alerts:
   cooldown: 6h
   warn_ratio: 0.8
 
+# Optional direct Kubernetes provider for workloads not managed by ArgoCD.
+# It lists Deployments, StatefulSets and DaemonSets and can scale/rightsize them.
+# Leave disabled unless kubeco runs with the required RBAC. In-place pod resize
+# is optional and disabled by default; it applies only to standalone pods (pods
+# without a controller). Managed workloads always update their template.
+# direct:
+#   enabled: true
+#   # Optional; defaults to in-cluster config then $KUBECONFIG.
+#   kubeconfig: ""
+#   context: ""
+#   cluster_id: prod
+#   # default: false
+#   in_place_resize: false
+
 # Optional ArgoCD integration for workload actions. Prefer the token_file or
 # KUBECO_ARGOCD_TOKEN environment variable over committing a token here.
 # argocd:

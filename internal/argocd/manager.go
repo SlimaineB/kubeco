@@ -68,6 +68,14 @@ func (m *Manager) Resolver() *Resolver {
 	return m.resolver
 }
 
+func (m *Manager) List(ctx context.Context) ([]Resolved, error) {
+	resolver := m.Resolver()
+	if resolver == nil {
+		return nil, fmt.Errorf("argoCD integration is not configured")
+	}
+	return resolver.List(ctx)
+}
+
 func (m *Manager) Resolve(ctx context.Context, cluster, namespace, workload, kind string) (*Resolved, error) {
 	resolver := m.Resolver()
 	if resolver == nil {

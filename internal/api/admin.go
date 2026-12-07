@@ -143,6 +143,16 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		"schedules":   len(schedules),
 		"commitments": len(savings.Commitments),
 		"argoCD":      view,
+		"direct": func() map[string]any {
+			runtimeEnabled, inPlaceResize := false, false
+			if s.delivery != nil {
+				runtimeEnabled, inPlaceResize = s.delivery.DirectStatus()
+			}
+			return map[string]any{
+				"runtimeEnabled": runtimeEnabled,
+				"inPlaceResize":  inPlaceResize,
+			}
+		}(),
 		"generatedAt": time.Now().UTC(),
 	})
 }
