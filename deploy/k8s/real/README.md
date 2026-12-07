@@ -89,7 +89,24 @@ curl -s 'http://localhost:9003/allocation/compute?window=60m' \
 
 If all costs are zero, see [Troubleshooting](#troubleshooting).
 
-## 4. Build and import the kubeco image
+## 4. Provide the kubeco image
+
+### Published image
+
+The `Publish images` workflow publishes `ghcr.io/slimaineb/kubeco`. To deploy a
+released version, set `newTag` in `deploy/k8s/release/kustomization.yaml` and
+use that overlay in step 5 instead of `deploy/k8s/real`:
+
+```bash
+# edit newTag: v0.1.0 in deploy/k8s/release/kustomization.yaml
+kubectl apply -k deploy/k8s/release
+kubectl -n kubeco rollout status deploy/kubeco --timeout=300s
+```
+
+If the GHCR package is private, add an `imagePullSecret` to the `kubeco`
+ServiceAccount before applying.
+
+### Local build
 
 Build locally:
 
@@ -140,7 +157,8 @@ kubectl -n kubeco get pods,svc,pvc
 ```
 
 On a fresh cluster, `kubectl apply -k deploy/k8s/real` is enough; the delete
-commands are harmless.
+commands are harmless. To deploy the published image, replace
+`deploy/k8s/real` with `deploy/k8s/release` in the apply command.
 
 ## 6. Verify kubeco
 

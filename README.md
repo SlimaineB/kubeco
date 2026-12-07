@@ -461,17 +461,51 @@ The `Publish images` workflow builds multi-arch images on pushes to `main`,
 | `ghcr.io/slimaineb/kubeco` | `kubeco` |
 | `ghcr.io/slimaineb/kubeco-mock-opencost` | `mock` |
 
-`main` publishes `latest`; tags also publish semver aliases and `sha-*` tags.
+`main` publishes `latest`, `main`, and `sha-*` tags. A `vX.Y.Z` tag publishes
+`vX.Y.Z`, `X.Y.Z`, `X.Y`, and `sha-*` tags. The same tags apply to both images.
+
 Use the API image from Helm values:
 
 ```yaml
 image:
   repository: ghcr.io/slimaineb/kubeco
-  tag: latest
+  tag: v0.1.0 # or latest
 ```
 
-If the GHCR package stays private, add an `imagePullSecret` or make the package
-public in its GitHub package settings.
+#### Deploy a released version
+
+The `deploy/k8s/release` overlay builds on the real-mode overlay and replaces
+the locally imported image with `ghcr.io/slimaineb/kubeco:<tag>`. Set `newTag`
+in `deploy/k8s/release/kustomization.yaml` to a published version, then apply:
+
+```bash
+# Example: set newTag: v0.1.0 in deploy/k8s/release/kustomization.yaml
+kubectl apply -k deploy/k8s/release
+kubectl -n kubeco rollout status deploy/kubeco --timeout=300s
+```
+
+To change the running image without editing the overlay:
+
+```bash
+kubectl -n kubeco set image deploy/kubeco \
+  kubeco=ghcr.io/slimaineb/kubeco:v0.1.0
+kubectl -n kubeco rollout status deploy/kubeco --timeout=300s
+```
+
+The release overlay uses the real-mode configuration and removes
+`mock-opencost`. For the demo stack, apply `deploy/k8s/base` and override both
+images with `kubectl set image`:
+
+```bash
+kubectl apply -k deploy/k8s/base
+kubectl -n kubeco set image deploy/kubeco \
+  kubeco=ghcr.io/slimaineb/kubeco:v0.1.0
+kubectl -n kubeco set image deploy/mock-opencost \
+  mock-opencost=ghcr.io/slimaineb/kubeco-mock-opencost:v0.1.0
+```
+
+If the GHCR package stays private, add an `imagePullSecret` to the `kubeco`
+ServiceAccount or make the package public in its GitHub package settings.
 
 Run with ClickHouse reachable over the network:
 

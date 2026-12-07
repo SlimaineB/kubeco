@@ -1281,6 +1281,16 @@
     });
   }
 
+  function recommendationTypeLabel(type) {
+    return type === "abandoned" ? "idle" : type;
+  }
+
+  function recommendationTypeTitle(type) {
+    return type === "abandoned"
+      ? "Idle/abandoned workload: almost no CPU/RAM usage; its full cost is counted as savings."
+      : "Requests exceed target usage after headroom and deadband.";
+  }
+
   function renderSavingsBubbles(data) {
     renderBubbleMap("savings-bubbles", data.recommendations || [], {
       metaId: "savings-bubble-meta",
@@ -1288,7 +1298,7 @@
       palette: "savings",
       value: function (rec) { return rec.monthlySavings; },
       label: function (rec) { return rec.workload || rec.namespace || "workload"; },
-      sub: function (rec) { return [rec.namespace, rec.type, money(rec.windowCost, true) + " window"].filter(Boolean).join(" · "); },
+      sub: function (rec) { return [rec.namespace, recommendationTypeLabel(rec.type), money(rec.windowCost, true) + " window"].filter(Boolean).join(" · "); },
       format: function (value) { return money(value, true); },
       onClick: drillRecommendation
     });
@@ -3045,6 +3055,9 @@
     let pvCapacity = 0;
     for (const volume of pvWaste) pvCapacity += Number(volume.capacityBytes || 0);
     setText("savings-pv", money(data.pvWasteMonthlySavings || 0));
+    const idleCpu = Number(state.savingsSettings.abandonedCpuThresholdCores || 0);
+    const idleRam = Number(state.savingsSettings.abandonedRamThresholdBytes || 0);
+    setText("savings-note", "Idle/abandoned = average CPU usage below " + idleCpu.toFixed(3) + " cores and RAM usage below " + formatBytes(idleRam) + " over the window. Its full cost is counted as savings.");
     setText("savings-pv-meta", pvWaste.length + " claims · " + formatBytes(pvCapacity));
     const pvBody = $("savings-pv-body");
     if (pvBody) {
@@ -3098,9 +3111,11 @@
       const managed = deliveryManagedFor(rec.cluster, rec.namespace, rec.workloadKind, rec.workload);
       const badges = deliveryBadgesHTML("savings", index, managed);
       const status = podStatusHTML(rec.cluster, rec.namespace, rec.workloadKind, rec.workload);
+      const typeLabel = recommendationTypeLabel(rec.type);
+      const typeTitle = recommendationTypeTitle(rec.type);
       return '<tr class="clickable" data-idx="' + index + '">' +
         '<td><span class="cell-name">' + esc(name) + badges + status + '</span></td>' +
-        '<td><span class="tag ' + esc(rec.type) + '">' + esc(rec.type) + '</span></td>' +
+        '<td><span class="tag ' + esc(rec.type) + '" title="' + esc(typeTitle) + '">' + esc(typeLabel) + '</span></td>' +
         '<td class="num dim">' + esc(formatCores(rec.currentCpuCores)) + '</td>' +
         '<td class="num dim col-detail">' + esc(formatCores(rec.usageCpuCores)) + '</td>' +
         '<td class="num dim">' + esc(formatBytes(rec.currentRamBytes)) + '</td>' +

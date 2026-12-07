@@ -497,7 +497,7 @@
 
     <section class="view" data-view="savings" id="view-savings" hidden>
       <section class="kpi-grid">
-        <article class="kpi kpi-accent"><span class="kpi-label">Monthly potential</span><span class="kpi-value" id="savings-total">—</span><span class="kpi-sub">rightsizing + abandoned</span></article>
+        <article class="kpi kpi-accent"><span class="kpi-label">Monthly potential</span><span class="kpi-value" id="savings-total">—</span><span class="kpi-sub">rightsizing + idle workloads</span></article>
         <article class="kpi"><span class="kpi-label">Idle capacity</span><span class="kpi-value" id="savings-idle">—</span><span class="kpi-sub">monthly equivalent</span></article>
         <article class="kpi"><span class="kpi-label">Window cost</span><span class="kpi-value" id="savings-cost">—</span><span class="kpi-sub" id="savings-window">—</span></article>
         <article class="kpi"><span class="kpi-label">Storage savings</span><span class="kpi-value" id="savings-pv">—</span><span class="kpi-sub">unmounted PVCs · monthly</span></article>
@@ -521,12 +521,13 @@
           <div><span class="kicker">savings</span><h2>Recommendations</h2></div>
           <span class="panel-meta" id="savings-count">—</span>
         </div>
+        <p class="settings-note" id="savings-note">—</p>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
                 <th class="sortable" data-sort-table="savings" data-sort="name">Workload</th>
-                <th>Type</th>
+                <th title="Rightsize = requests above target usage. Idle = almost no CPU/RAM usage; full cost is counted as savings.">Type</th>
                 <th class="num sortable" data-sort-table="savings" data-sort="currentCpuCores" title="Average CPU requests over the selected window">CPU avg</th>
                 <th class="num sortable col-detail" data-sort-table="savings" data-sort="usageCpuCores">CPU usage</th>
                 <th class="num sortable" data-sort-table="savings" data-sort="currentRamBytes" title="Average RAM requests over the selected window">RAM avg</th>
@@ -730,12 +731,12 @@
               <div class="savings-fields">
                 <label>Target headroom (%)<input id="savings-headroom" type="number" min="0" max="1000" step="1"></label>
                 <label>Rightsizing deadband (%)<input id="savings-deadband" type="number" min="0" max="100" step="1"></label>
-                <label>Abandoned CPU threshold (cores)<input id="savings-abandoned-cpu" type="number" min="0" step="0.001"></label>
-                <label>Abandoned RAM threshold (MB)<input id="savings-abandoned-ram" type="number" min="0" step="1"></label>
+                <label>Idle CPU threshold (cores)<input id="savings-abandoned-cpu" type="number" min="0" step="0.001"></label>
+                <label>Idle RAM threshold (MB)<input id="savings-abandoned-ram" type="number" min="0" step="1"></label>
                 <label>Monthly hours<input id="savings-monthly-hours" type="number" min="1" max="744" step="0.01"></label>
                 <label>Minimum monthly savings ($)<input id="savings-min-monthly" type="number" min="0" step="0.01"></label>
               </div>
-              <p class="settings-note">Target = usage × (1 + headroom). A resize is recommended only when requests exceed target × (1 + deadband). Abandoned workloads use the CPU and RAM thresholds.</p>
+              <p class="settings-note">Target = usage × (1 + headroom). A resize is recommended only when requests exceed target × (1 + deadband). Idle/abandoned workloads use the CPU and RAM thresholds; when usage is below both, the full cost is counted as savings.</p>
               <label class="check-row"><input id="savings-use-hours" type="checkbox"> Derive monthly hours from operating days/hours</label>
               <div class="schedule-editor" id="savings-schedule-editor">
                 <div class="day-picker" id="savings-days">
