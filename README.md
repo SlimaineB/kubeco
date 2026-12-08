@@ -11,6 +11,9 @@ The name is a nod to both sides of the same problem: **economy × ecology**.
 Dashboard views cover spend, waste attribution, drill-downs and an estimated
 energy / carbon / water footprint.
 
+For the full path from OpenCost scraping to storage, API, UI views and workload
+actions, read [`docs/how-it-works.md`](docs/how-it-works.md).
+
 ```
                  ┌─────────────────────┐
    cluster A ───▶│  OpenCost (API)      │──┐
@@ -421,8 +424,10 @@ curl 'localhost:8080/api/v1/filter-values?window=7d&field=namespace&q=prod&limit
 curl 'localhost:8080/api/v1/summary?window=7d&groupBy=namespace&limit=25&offset=25&sort=totalCost&order=desc'
 ```
 
-Budgets are evaluated by the alert engine. A budget fires a `warning` at
-`warn_ratio` of its amount and a `critical` at 100%, with a per-budget cooldown:
+Budgets are evaluated by the alert engine. A budget fires a `warning` at the
+global `alerts.warn_ratio` of its amount and a `critical` at 100%, with a
+per-budget cooldown. The per-budget `warnRatio` is stored for the UI, but the
+evaluator currently uses `alerts.warn_ratio`:
 
 ```bash
 curl -X POST localhost:8080/api/v1/budgets \
