@@ -221,6 +221,55 @@ func TestWindows(t *testing.T) {
 	}
 }
 
+func TestLatestWindowEndAndSchedule(t *testing.T) {
+	c := &Collector{cfg: config.CollectorConfig{Window: config.Duration(5 * time.Minute)}}
+	now := time.Date(2026, 1, 1, 10, 37, 42, 0, time.UTC)
+	latest := c.latestWindowEnd(now)
+	if want := time.Date(2026, 1, 1, 10, 35, 0, 0, time.UTC); !latest.Equal(want) {
+		t.Fatalf("latest window end = %v, want %v", latest, want)
+	}
+	if !shouldScrapeWindow(latest, time.Time{}) {
+		t.Fatal("expected first scrape")
+	}
+	if shouldScrapeWindow(latest, latest) {
+		t.Fatal("expected no scrape for the same window")
+	}
+	if !shouldScrapeWindow(latest.Add(5*time.Minute), latest) {
+		t.Fatal("expected scrape for a newer window")
+	}
+}
+
+func TestAllocationFilter(t *testing.T) {
+	if got := allocationFilter(config.ClusterConfig{}); got != "" {
+		t.Fatalf("expected empty filter, got %q", got)
+	}
+	if got := allocationFilter(config.ClusterConfig{Filter: `cluster:"prod"`}); got != `cluster:"prod"` {
+		t.Fatalf("expected raw filter, got %q", got)
+	}
+	if got := allocationFilter(config.ClusterConfig{Filter: `cluster:"prod"`, Namespaces: []string{"team-a"}}); got != `cluster:"prod"` {
+		t.Fatalf("expected raw filter to win, got %q", got)
+	}
+	got := allocationFilter(config.ClusterConfig{Namespaces: []string{"team-a", "team-b", "team-a", " "}})
+	want := `namespace:"team-a"|namespace:"team-b"`
+	if got != want {
+		t.Fatalf("filter = %q, want %q", got, want)
+	}
+}
+
+func TestFilterUnmountedPVCs(t *testing.T) {
+	rows := []opencost.UnmountedPVC{
+		{Namespace: "team-a", ClaimName: "a"},
+		{Namespace: "team-b", ClaimName: "b"},
+	}
+	got := filterUnmountedPVCs(rows, []string{"team-b"})
+	if len(got) != 1 || got[0].ClaimName != "b" {
+		t.Fatalf("unexpected filtered rows: %+v", got)
+	}
+	if all := filterUnmountedPVCs(rows, nil); len(all) != 2 {
+		t.Fatalf("expected unfiltered rows, got %+v", all)
+	}
+}
+
 func TestApplyLabelSettings(t *testing.T) {
 	samples := []model.CostSample{
 		{Labels: map[string]string{"owner": "platform", "squad": "data", "noisy": "x", "team": "keep"}},

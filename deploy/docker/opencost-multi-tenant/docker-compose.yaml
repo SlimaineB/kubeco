@@ -1,0 +1,70 @@
+name: opencost-scoped
+
+x-opencost: &opencost
+  image: ${OPENCOST_IMAGE:-ghcr.io/opencost/opencost:1.121.5}
+  restart: unless-stopped
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  networks:
+    - opencost-scoped
+
+services:
+  opencost-prod-eu:
+    <<: *opencost
+    container_name: opencost-prod-eu
+    ports:
+      - "127.0.0.1:${PROD_EU_PORT:-9003}:9003"
+    secrets:
+      - source: prod-eu-kubeconfig
+        target: kubeconfig
+    environment:
+      KUBECONFIG: /run/secrets/kubeconfig
+      LOG_LEVEL: ${OPENCOST_LOG_LEVEL:-info}
+      PROMETHEUS_SERVER_ENDPOINT: ${PROD_EU_MIMIR_QUERY_URL:-http://host.docker.internal:8080/prometheus}
+      PROMETHEUS_HEADER_X_SCOPE_ORGID: ${PROD_EU_MIMIR_TENANT:-tenant-a}
+      CLUSTER_ID: ${PROD_EU_CLUSTER_ID:-prod-eu}
+      CURRENT_CLUSTER_ID_FILTER_ENABLED: "true"
+      PROM_CLUSTER_ID_LABEL: ${CLUSTER_ID_LABEL:-cluster_id}
+      PROMETHEUS_QUERY_RESOLUTION_SECONDS: ${PROMETHEUS_QUERY_RESOLUTION_SECONDS:-300}
+      PROMETHEUS_QUERY_TIMEOUT: ${PROMETHEUS_QUERY_TIMEOUT:-120s}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9003/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  opencost-prod-us:
+    <<: *opencost
+    container_name: opencost-prod-us
+    ports:
+      - "127.0.0.1:${PROD_US_PORT:-9004}:9003"
+    secrets:
+      - source: prod-us-kubeconfig
+        target: kubeconfig
+    environment:
+      KUBECONFIG: /run/secrets/kubeconfig
+      LOG_LEVEL: ${OPENCOST_LOG_LEVEL:-info}
+      PROMETHEUS_SERVER_ENDPOINT: ${PROD_US_MIMIR_QUERY_URL:-http://host.docker.internal:8080/prometheus}
+      PROMETHEUS_HEADER_X_SCOPE_ORGID: ${PROD_US_MIMIR_TENANT:-tenant-b}
+      CLUSTER_ID: ${PROD_US_CLUSTER_ID:-prod-us}
+      CURRENT_CLUSTER_ID_FILTER_ENABLED: "true"
+      PROM_CLUSTER_ID_LABEL: ${CLUSTER_ID_LABEL:-cluster_id}
+      PROMETHEUS_QUERY_RESOLUTION_SECONDS: ${PROMETHEUS_QUERY_RESOLUTION_SECONDS:-300}
+      PROMETHEUS_QUERY_TIMEOUT: ${PROMETHEUS_QUERY_TIMEOUT:-120s}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9003/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+secrets:
+  prod-eu-kubeconfig:
+    file: ${PROD_EU_KUBECONFIG:-./kubeconfigs/prod-eu.yaml}
+  prod-us-kubeconfig:
+    file: ${PROD_US_KUBECONFIG:-./kubeconfigs/prod-us.yaml}
+
+networks:
+  opencost-scoped:
+    name: opencost-scoped

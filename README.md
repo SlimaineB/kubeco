@@ -35,8 +35,9 @@ energy / carbon / water footprint.
   (`pod-template-hash`, controller revisions, pod UIDs, …). Raw samples remain
   optional and short-lived; label drill-downs keep working in `store_raw: false`
   deployments.
-- **Aligned, immutable windows.** Scrapes target completed, interval-aligned
-  windows. Re-scraping the same window is idempotent thanks to
+- **Aligned, immutable windows.** The collector checks on every interval but
+  only queries OpenCost when a new completed, interval-aligned window exists.
+  Re-scraping the same window is idempotent thanks to
   `ReplacingMergeTree` + `FINAL`, so restarts and multiple collector replicas do
   not double-count.
 - **ClickHouse-native layout.** Monthly partitions, `LowCardinality` dimensions,
@@ -67,8 +68,8 @@ namespaces, and kubeco. Data appears after the first collector cycle (~30s).
 
 ## Connect real clusters
 
-1. Deploy OpenCost in each cluster (Helm chart or manifests) and make its API
-   reachable from kubeco.
+1. Deploy OpenCost in each cluster (or one scoped OpenCost per Mimir
+   tenant/cluster) and make its API reachable from kubeco.
 2. Point the collector at each OpenCost endpoint in `config.yaml`:
 
 ```yaml
@@ -79,7 +80,20 @@ collector:
       opencost_url: http://opencost.opencost.svc.cluster.local:9003
       token: ""            # optional bearer token
       timeout: 30s
+      # Optional OpenCost V2 filter for shared/multi-tenant clusters:
+      # filter: 'cluster:"prod"+namespace:"team-a"'
+      # Or a namespace allowlist (used when filter is empty):
+      # namespaces: [team-a, team-b]
 ```
+
+`filter` and `namespaces` scope what kubeco ingests. They do **not** reduce the
+Prometheus/Mimir query scope in OpenCost 1.121.x: OpenCost computes allocations
+first, then applies the filter. For real source-side scoping, run one OpenCost
+per Mimir tenant/cluster with `PROMETHEUS_HEADER_X_SCOPE_ORGID` and
+`CURRENT_CLUSTER_ID_FILTER_ENABLED=true`, then point each kubeco cluster entry at
+its scoped OpenCost. See `deploy/k8s/multi-tenant/opencost-values.example.yaml`
+for Kubernetes and `deploy/docker/opencost-multi-tenant/README.md` for a
+minimal single-cluster Docker test or a central multi-tenant Compose setup.
 
 3. Run a single binary (API + collector + alerts) or split the roles:
 
@@ -149,8 +163,10 @@ import, switching from the demo to real mode (remove `mock-opencost` and reset
 ClickHouse), verification, and troubleshooting.
 
 The real overlay collects completed **5-minute** windows, so the first costs
-appear within ~5 minutes and the UI stays close to real time. OpenCost only
-computes recent allocations; ClickHouse keeps the long-term history.
+appear within ~5 minutes and the UI stays close to real time. The collector
+wakes every 30 seconds but calls OpenCost only when a new 5-minute window is
+complete. OpenCost only computes recent allocations; ClickHouse keeps the
+long-term history.
 
 ## Configuration
 

@@ -6,6 +6,18 @@ opencost:
       port: 80
   exporter:
     defaultClusterId: k3s
+  # For true source-side scoping on a shared multi-tenant Mimir, use one
+  # OpenCost release per tenant/cluster and set:
+  #   PROMETHEUS_HEADER_X_SCOPE_ORGID: <tenant>
+  #   CURRENT_CLUSTER_ID_FILTER_ENABLED: "true"
+  #   PROM_CLUSTER_ID_LABEL: cluster_id
+  # See deploy/k8s/multi-tenant/opencost-values.example.yaml.
+  # Leave disabled for this local single-cluster overlay unless Prometheus adds
+  # a cluster_id label to every relevant metric.
+  # exporter.extraEnv:
+  #   CURRENT_CLUSTER_ID_FILTER_ENABLED: "true"
+  #   PROM_CLUSTER_ID_LABEL: cluster_id
+  #   PROMETHEUS_HEADER_X_SCOPE_ORGID: tenant-a
   ui:
     enabled: true
   customPricing:

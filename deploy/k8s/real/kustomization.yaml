@@ -55,6 +55,10 @@ patches:
                 cluster_id: k3s
                 opencost_url: http://opencost.opencost.svc.cluster.local:9003
                 timeout: 30s
+                # These only scope ingestion. For Mimir query scoping, run one
+                # scoped OpenCost per tenant/cluster instead.
+                # filter: 'cluster:"k3s"+namespace:"team-a"'
+                # namespaces: [team-a, team-b]
 
           alerts:
             enabled: true

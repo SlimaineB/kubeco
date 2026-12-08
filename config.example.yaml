@@ -19,6 +19,7 @@ clickhouse:
   rollup_retention_days: 400
 
 collector:
+  # Scheduler tick. OpenCost is only queried when a new completed window exists.
   interval: 60s
   # OpenCost only computes recent allocation windows (~10 minutes), so use a
   # small window. The demo manifest uses 1h with mock-opencost.
@@ -34,11 +35,20 @@ collector:
   # label_keys: [team, app, cost-center]
   # exclude_label_keys: [pod-template-hash, controller-revision-hash]
   clusters:
+    # For true Mimir/Prometheus query scoping, run one OpenCost per
+    # tenant/cluster with PROMETHEUS_HEADER_X_SCOPE_ORGID and
+    # CURRENT_CLUSTER_ID_FILTER_ENABLED=true, then point each entry at its own
+    # scoped OpenCost. See deploy/k8s/multi-tenant/opencost-values.example.yaml.
     - name: prod
       cluster_id: prod
       opencost_url: http://opencost.opencost.svc.cluster.local:9003
       token: ""
       timeout: 30s
+      # Optional OpenCost V2 filter. OpenCost 1.121.x applies it after
+      # allocation computation, so it scopes ingestion, not Prometheus queries.
+      # filter: 'cluster:"prod"+namespace:"team-a"'
+      # Shortcut for namespace allowlists; used when filter is empty.
+      # namespaces: [team-a, team-b]
     - name: staging
       cluster_id: staging
       opencost_url: http://opencost-staging.opencost.svc.cluster.local:9003

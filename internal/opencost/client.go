@@ -33,34 +33,36 @@ func NewClient(baseURL, token string, timeout time.Duration) *Client {
 }
 
 // AllocationsRange fetches allocations for an explicit [start, end) window.
-// It falls back to the alternate "window=start,end" parameter accepted by some
-// OpenCost versions when start/end is rejected.
-func (c *Client) AllocationsRange(ctx context.Context, start, end time.Time, aggregate string) ([]Allocation, error) {
+// It uses the "window=start,end" parameter first and falls back to start/end
+// for older OpenCost versions that reject it.
+func (c *Client) AllocationsRange(ctx context.Context, start, end time.Time, aggregate, filter string) ([]Allocation, error) {
+	params := allocationParams(start, end, aggregate, filter, true)
+	allocs, status, err := c.fetch(ctx, params)
+	if err != nil && status == http.StatusBadRequest {
+		fallback := allocationParams(start, end, aggregate, filter, false)
+		allocs, _, err = c.fetch(ctx, fallback)
+	}
+	return allocs, err
+}
+
+func allocationParams(start, end time.Time, aggregate, filter string, useWindow bool) url.Values {
 	params := url.Values{}
-	params.Set("start", start.UTC().Format(time.RFC3339))
-	params.Set("end", end.UTC().Format(time.RFC3339))
+	if useWindow {
+		params.Set("window", start.UTC().Format(time.RFC3339)+","+end.UTC().Format(time.RFC3339))
+	} else {
+		params.Set("start", start.UTC().Format(time.RFC3339))
+		params.Set("end", end.UTC().Format(time.RFC3339))
+	}
 	params.Set("format", "json")
 	params.Set("accumulate", "false")
 	params.Set("includeIdle", "true")
 	if aggregate != "" {
 		params.Set("aggregate", aggregate)
 	}
-	allocs, status, err := c.fetch(ctx, params)
-	if err != nil && status == http.StatusBadRequest {
-		fallback := url.Values{}
-		fallback.Set("window", start.UTC().Format(time.RFC3339)+","+end.UTC().Format(time.RFC3339))
-		fallback.Set("format", "json")
-		fallback.Set("accumulate", "false")
-		fallback.Set("includeIdle", "true")
-		if aggregate != "" {
-			fallback.Set("aggregate", aggregate)
-		}
-		allocs, _, err2 := c.fetch(ctx, fallback)
-		if err2 == nil {
-			return allocs, nil
-		}
+	if filter != "" {
+		params.Set("filter", filter)
 	}
-	return allocs, err
+	return params
 }
 
 func (c *Client) fetch(ctx context.Context, params url.Values) ([]Allocation, int, error) {

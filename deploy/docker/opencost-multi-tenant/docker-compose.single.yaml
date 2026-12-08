@@ -1,0 +1,32 @@
+# Minimal single-cluster test. Edit the four values below, put the kubeconfig
+# in kubeconfigs/, then run:
+#
+#   docker compose -f docker-compose.single.yaml up -d
+#
+# Use kubeconfigs/prod-eu.yaml or rename it. The kubeconfig must point at a
+# Kubernetes API reachable from the container and use the target context as
+# current-context.
+name: opencost-test
+
+services:
+  opencost:
+    image: ghcr.io/opencost/opencost:1.121.5
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9003:9003"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    secrets:
+      - kubeconfig
+    environment:
+      KUBECONFIG: /run/secrets/kubeconfig
+      PROMETHEUS_SERVER_ENDPOINT: http://host.docker.internal:8080/prometheus
+      PROMETHEUS_HEADER_X_SCOPE_ORGID: tenant-a
+      CLUSTER_ID: prod-eu
+      CURRENT_CLUSTER_ID_FILTER_ENABLED: "true"
+      PROM_CLUSTER_ID_LABEL: cluster_id
+      PROMETHEUS_QUERY_RESOLUTION_SECONDS: "300"
+
+secrets:
+  kubeconfig:
+    file: ./kubeconfigs/prod-eu.yaml

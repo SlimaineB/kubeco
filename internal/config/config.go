@@ -74,6 +74,8 @@ type ClusterConfig struct {
 	OpenCostURL string   `yaml:"opencost_url"`
 	Token       string   `yaml:"token"`
 	Timeout     Duration `yaml:"timeout"`
+	Filter      string   `yaml:"filter"`
+	Namespaces  []string `yaml:"namespaces"`
 }
 
 func (c ClusterConfig) ID() string {

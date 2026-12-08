@@ -77,7 +77,8 @@ curl 'http://localhost:9003/allocation/compute?window=60m' | head -c 500
 ```
 
 A healthy response is HTTP 200 with a JSON `data` array. If the array is empty,
-wait one or two scrape intervals (60s each) for Prometheus to collect metrics.
+wait for one or two completed windows (about 5–10 minutes) for Prometheus and
+OpenCost to collect metrics.
 
 Confirm that costs are non-zero:
 
@@ -181,13 +182,15 @@ curl 'http://localhost:8080/api/v1/clusters'
 curl 'http://localhost:8080/api/v1/summary?window=24h'
 ```
 
-The collector only ingests **completed, interval-aligned windows**. The real
-overlay uses **5-minute windows** with two windows of lookback, so costs appear
-within ~5 minutes instead of waiting for the top of the hour. This also matches
-OpenCost's behavior: its allocation API only computes recent windows (roughly the
-last 10 minutes of data). A pod that is down longer than that cannot backfill
-the missing windows from OpenCost, even with a larger lookback. ClickHouse is the
-long-term store; OpenCost is the near-real-time source.
+The collector only ingests **completed, interval-aligned windows**. It wakes
+every `interval` (30s in the real overlay) but only calls OpenCost when a new
+completed window exists, so the effective OpenCost cadence is one request per
+**5-minute window**. Costs appear within ~5 minutes instead of waiting for the
+top of the hour. This also matches OpenCost's behavior: its allocation API only
+computes recent windows (roughly the last 10 minutes of data). A pod that is
+down longer than that cannot backfill the missing windows from OpenCost, even
+with a larger lookback. ClickHouse is the long-term store; OpenCost is the
+near-real-time source.
 
 Watch the collector:
 
@@ -216,7 +219,63 @@ match the configured name.
 
 Add one entry per OpenCost endpoint under `collector.clusters` in the
 ConfigMap. Each entry needs a unique `name`/`cluster_id` and its own
-`opencost_url`. The collector scrapes clusters concurrently.
+`opencost_url`. The collector scrapes clusters concurrently. For true
+Prometheus/Mimir isolation, see [Scope filtering](#scope-filtering).
+
+### Scope filtering
+
+There are two different scopes:
+
+- **kubeco ingestion scope** — `filter` or `namespaces` on a cluster entry.
+  OpenCost applies the allocation filter after computing the cluster, so this
+  reduces what kubeco stores, not what OpenCost asks Prometheus/Mimir.
+- **Mimir/Prometheus query scope** — configure OpenCost itself and point each
+  kubeco cluster entry at its own scoped OpenCost endpoint.
+
+For a shared multi-tenant Mimir, run one OpenCost release per tenant/cluster:
+
+```bash
+helm upgrade --install opencost-prod-eu opencost/opencost \
+  --namespace opencost-prod-eu --create-namespace \
+  -f deploy/k8s/real/opencost-values.yaml \
+  -f deploy/k8s/multi-tenant/opencost-values.example.yaml
+```
+
+Then point kubeco at that release:
+
+```yaml
+collector:
+  aggregate: namespace   # or workload; pod is expensive at large scale
+  store_raw: false
+  clusters:
+    - name: prod-eu
+      cluster_id: prod-eu
+      opencost_url: http://opencost-prod-eu.opencost-prod-eu.svc.cluster.local:9003
+    - name: prod-us
+      cluster_id: prod-us
+      opencost_url: http://opencost-prod-us.opencost-prod-us.svc.cluster.local:9003
+```
+
+The scoped OpenCost release must have:
+
+- `PROMETHEUS_HEADER_X_SCOPE_ORGID=<mimir-tenant>`
+- `CURRENT_CLUSTER_ID_FILTER_ENABLED=true`
+- `PROM_CLUSTER_ID_LABEL=cluster_id` (or the label that carries the cluster ID)
+- `CLUSTER_ID=<cluster>` via `exporter.defaultClusterId`
+
+`CURRENT_CLUSTER_ID_FILTER_ENABLED` injects `cluster_id="<CLUSTER_ID>"` into the
+PromQL cost/allocation queries. It only works if the metrics in Mimir actually
+carry that label; otherwise OpenCost returns empty allocations. Adjust
+`PROM_CLUSTER_ID_LABEL` if your label is not `cluster_id`.
+
+`filter` and `namespaces` remain useful as an ingestion guard, but they are not
+a substitute for OpenCost-side scoping. Namespace-level source filtering is not
+supported natively by OpenCost 1.121.5; it requires a custom collector or a
+patch. The assets and metrics endpoints do not accept the allocation filter in
+all OpenCost versions; `namespaces` narrows PV waste after collection.
+
+For a central Docker Compose deployment instead of one Helm release per cluster,
+see `deploy/docker/opencost-multi-tenant/README.md`.
 
 ### Existing Prometheus
 

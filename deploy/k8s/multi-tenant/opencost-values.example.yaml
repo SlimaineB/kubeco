@@ -1,0 +1,24 @@
+# Example values for one OpenCost instance scoped to a single Mimir tenant
+# and a single cluster. Install one OpenCost release per tenant/cluster pair.
+#
+# Tested against the opencost/opencost chart bundled with OpenCost 1.121.5.
+# Merge this file after deploy/k8s/real/opencost-values.yaml so the external
+# Mimir endpoint and the scoped environment override the local defaults.
+opencost:
+  exporter:
+    defaultClusterId: prod-eu
+    extraEnv:
+      # Restrict all Prometheus/Mimir queries to this Mimir tenant.
+      PROMETHEUS_HEADER_X_SCOPE_ORGID: tenant-a
+      # Inject cluster_id="prod-eu" into OpenCost's PromQL cost/allocation queries.
+      # Requires that every relevant metric carries the configured cluster label.
+      CURRENT_CLUSTER_ID_FILTER_ENABLED: "true"
+      PROM_CLUSTER_ID_LABEL: cluster_id
+  prometheus:
+    internal:
+      enabled: false
+    external:
+      enabled: true
+      url: http://mimir-query-frontend.mimir.svc.cluster.local:8080/prometheus
+  ui:
+    enabled: false

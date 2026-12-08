@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -76,31 +77,44 @@ func (c *Collector) RunOnce(ctx context.Context) error {
 
 func (c *Collector) runCluster(ctx context.Context, cl config.ClusterConfig) {
 	log := c.logger.With("cluster", cl.ID())
+	if filter := allocationFilter(cl); filter != "" {
+		log.Info("using OpenCost allocation filter", "filter", filter)
+	}
 	client := opencost.NewClient(cl.OpenCostURL, cl.Token, cl.Timeout.Std())
 	ticker := time.NewTicker(c.cfg.Interval.Std())
 	defer ticker.Stop()
 
-	if err := c.scrapeWith(ctx, cl, client, log); err != nil {
-		log.Error("initial scrape failed", "err", err)
+	var lastWindowEnd time.Time
+	scrape := func(failureMessage string) {
+		now := time.Now()
+		latest := c.latestWindowEnd(now)
+		if !shouldScrapeWindow(latest, lastWindowEnd) {
+			return
+		}
+		if err := c.scrapeWith(ctx, cl, client, log, now); err != nil {
+			log.Error(failureMessage, "err", err)
+			return
+		}
+		lastWindowEnd = latest
 	}
+
+	scrape("initial scrape failed")
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := c.scrapeWith(ctx, cl, client, log); err != nil {
-				log.Error("scrape failed", "err", err)
-			}
+			scrape("scrape failed")
 		}
 	}
 }
 
 func (c *Collector) scrapeCluster(ctx context.Context, cl config.ClusterConfig) error {
 	client := opencost.NewClient(cl.OpenCostURL, cl.Token, cl.Timeout.Std())
-	return c.scrapeWith(ctx, cl, client, c.logger.With("cluster", cl.ID()))
+	return c.scrapeWith(ctx, cl, client, c.logger.With("cluster", cl.ID()), time.Now())
 }
 
-func (c *Collector) scrapeWith(ctx context.Context, cl config.ClusterConfig, client *opencost.Client, log *slog.Logger) error {
+func (c *Collector) scrapeWith(ctx context.Context, cl config.ClusterConfig, client *opencost.Client, log *slog.Logger, now time.Time) error {
 	labelSettings, err := c.store.GetLabelSettings(ctx)
 	if err != nil {
 		log.Warn("load label settings failed", "err", err)
@@ -114,10 +128,12 @@ func (c *Collector) scrapeWith(ctx context.Context, cl config.ClusterConfig, cli
 	if err != nil {
 		log.Debug("opencost pv metrics unavailable", "err", err)
 	}
+	unmounted = filterUnmountedPVCs(unmounted, cl.Namespaces)
+	filter := allocationFilter(cl)
 	var firstErr error
-	for _, w := range c.windows(time.Now()) {
+	for _, w := range c.windows(now) {
 		started := time.Now()
-		allocs, err := client.AllocationsRange(ctx, w.start, w.end, c.cfg.Aggregate)
+		allocs, err := client.AllocationsRange(ctx, w.start, w.end, c.cfg.Aggregate, filter)
 		if err != nil {
 			metrics.Scrapes.WithLabelValues(cl.ID(), "error").Inc()
 			metrics.ScrapeDuration.WithLabelValues(cl.ID()).Observe(time.Since(started).Seconds())
@@ -205,10 +221,18 @@ func (c *Collector) scrapeWith(ctx context.Context, cl config.ClusterConfig, cli
 	return firstErr
 }
 
+func (c *Collector) latestWindowEnd(now time.Time) time.Time {
+	return now.UTC().Truncate(c.cfg.Window.Std())
+}
+
+func shouldScrapeWindow(latest, lastWindowEnd time.Time) bool {
+	return lastWindowEnd.IsZero() || latest.After(lastWindowEnd)
+}
+
 // windows returns the last N completed, interval-aligned windows.
 func (c *Collector) windows(now time.Time) []scrapeWindow {
 	step := c.cfg.Window.Std()
-	end := now.UTC().Truncate(step)
+	end := c.latestWindowEnd(now)
 	n := c.cfg.Lookback
 	if n < 1 {
 		n = 1
@@ -477,6 +501,48 @@ func aggregateNodes(samples []model.CostSample) []model.NodeAsset {
 		a.PodCount = len(pods[k])
 		a.CPUEfficiency, a.RAMEfficiency, _ = model.ComputeEfficiency(
 			a.CPUUsageHours, a.CPURequestHours, a.RAMUsageByteHours, a.RAMRequestByteHours, a.CPUCost, a.RAMCost)
+	}
+	return out
+}
+
+func allocationFilter(cl config.ClusterConfig) string {
+	if filter := strings.TrimSpace(cl.Filter); filter != "" {
+		return filter
+	}
+	parts := make([]string, 0, len(cl.Namespaces))
+	seen := make(map[string]struct{}, len(cl.Namespaces))
+	for _, namespace := range cl.Namespaces {
+		namespace = strings.TrimSpace(namespace)
+		if namespace == "" {
+			continue
+		}
+		if _, ok := seen[namespace]; ok {
+			continue
+		}
+		seen[namespace] = struct{}{}
+		parts = append(parts, fmt.Sprintf("namespace:%q", namespace))
+	}
+	return strings.Join(parts, "|")
+}
+
+func filterUnmountedPVCs(rows []opencost.UnmountedPVC, namespaces []string) []opencost.UnmountedPVC {
+	if len(namespaces) == 0 {
+		return rows
+	}
+	allowed := make(map[string]struct{}, len(namespaces))
+	for _, namespace := range namespaces {
+		if namespace = strings.TrimSpace(namespace); namespace != "" {
+			allowed[namespace] = struct{}{}
+		}
+	}
+	if len(allowed) == 0 {
+		return rows
+	}
+	out := make([]opencost.UnmountedPVC, 0, len(rows))
+	for _, row := range rows {
+		if _, ok := allowed[row.Namespace]; ok {
+			out = append(out, row)
+		}
 	}
 	return out
 }
