@@ -74,27 +74,16 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "cost query failed", err)
 		return
 	}
-	merged := make(map[string]model.CostBucket, len(rows))
+	merged := mergeCostRows(rows)
 	var total, totalCPU, totalRAM, totalPV, totalNetwork float64
-	for _, row := range rows {
-		key := groupKey(row.Groups)
-		acc, ok := merged[key]
-		if !ok {
-			acc = model.CostBucket{Groups: row.Groups}
-		}
-		acc = acc.Add(row)
-		merged[key] = acc
+	for _, row := range merged {
 		total += row.TotalCost
 		totalCPU += row.CPUCost
 		totalRAM += row.RAMCost
 		totalPV += row.PVCost
 		totalNetwork += row.NetworkCost + row.LoadBalancerCost
 	}
-	out := make([]model.CostBucket, 0, len(merged))
-	for _, row := range merged {
-		row.Bucket = time.Time{}
-		out = append(out, row)
-	}
+	out := merged
 	page := parsePage(r, "totalCost", "desc", []string{
 		"name", "totalCost", "cpuCost", "ramCost", "pvCost", "networkCost",
 	}, 25)

@@ -283,6 +283,14 @@ If Prometheus runs elsewhere, update `opencost.prometheus.internal` in
 `opencost-values.yaml` (namespace, service name and port), or use
 `opencost.prometheus.external` with a full URL. Re-run the Helm upgrade.
 
+If that Prometheus is managed by kube-prometheus-stack, also apply the included
+ServiceMonitor so Prometheus scrapes OpenCost's `/metrics`. Without
+`kube_pod_labels`, discovered label keys and label rollups stay empty:
+
+```bash
+kubectl apply -f deploy/k8s/real/opencost-servicemonitor.yaml
+```
+
 ### Custom pricing
 
 Edit the `costModel` block in `opencost-values.yaml` to match your hardware or

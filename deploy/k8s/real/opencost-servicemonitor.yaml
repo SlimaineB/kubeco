@@ -1,0 +1,27 @@
+# Optional ServiceMonitor for clusters using kube-prometheus-stack.
+# The default real overlay uses the prometheus-community/prometheus chart and
+# scrapes OpenCost through extraScrapeConfigs instead.
+#
+# Adjust the release label to match the Prometheus serviceMonitorSelector.
+# Without this scrape, the Prometheus used by OpenCost has no kube_pod_labels
+# and kubeco cannot populate discovered label keys or label rollups.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: opencost
+  namespace: opencost
+  labels:
+    release: kps
+spec:
+  namespaceSelector:
+    matchNames:
+      - opencost
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: opencost
+      app.kubernetes.io/name: opencost
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
