@@ -6,6 +6,10 @@
     groupBy: "namespace",
     cluster: "",
     view: "overview",
+    overviewTab: "breakdown",
+    efficiencyTab: "workload",
+    wasteTab: "glance",
+    pvWasteQuery: "",
     drillTrail: [],
     filters: [],
     labelKeys: [],
@@ -42,7 +46,9 @@
     allLabelKeys: [],
     labelsDirty: false,
     configTab: "labels",
-    assetTab: "nodes"
+    assetTab: "nodes",
+    savingsTab: "opportunities",
+    clusters: []
   };
 
   let lastChartRows = [];
@@ -52,7 +58,10 @@
   let krrData = null;
   let krrRequest = 0;
   let actionState = null;
+  let actionPreviewData = null;
   let actionRequest = 0;
+  let actionKRR = null;
+  let actionKRRRequest = 0;
   let historyRequest = 0;
   let deliveryByScope = new Map();
   let lastEcoRows = [];
@@ -64,6 +73,7 @@
   const TABLES = {
     breakdown: { limit: 25, offset: 0, sort: "totalCost", order: "desc", total: 0 },
     efficiency: { limit: 25, offset: 0, sort: "wasteCost", order: "desc", total: 0 },
+    effPvs: { limit: 25, offset: 0, sort: "monthlyCost", order: "desc", total: 0 },
     eco: { limit: 25, offset: 0, sort: "carbonKg", order: "desc", total: 0 },
     assets: { limit: 25, offset: 0, sort: "totalCost", order: "desc", total: 0 },
     pvs: { limit: 25, offset: 0, sort: "cost", order: "desc", total: 0 },
@@ -207,9 +217,26 @@
     return n.toFixed(n >= 100 ? 0 : 1) + " tree-yr";
   }
 
+  function effState(value) {
+    const n = Number(value || 0);
+    if (n >= 0.6) return "good";
+    if (n >= 0.3) return "warn";
+    return "bad";
+  }
+
   function effBar(value) {
     const p = Math.max(0, Math.min(1, Number(value || 0))) * 100;
-    return '<div class="eff"><div class="eff-track"><div class="eff-fill" style="width:' + p.toFixed(0) + '%"></div></div><span class="eff-val">' + p.toFixed(0) + '%</span></div>';
+    const state = effState(value);
+    return '<div class="eff eff-' + state + '" title="Green ≥ 60% · Amber ≥ 30% · Red < 30%"><div class="eff-track"><div class="eff-fill" style="width:' + p.toFixed(0) + '%"></div></div><span class="eff-val">' + p.toFixed(0) + '%</span></div>';
+  }
+
+  function setEffValue(id, value) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = pct(value);
+    el.classList.remove("eff-good", "eff-warn", "eff-bad");
+    el.classList.add("eff-" + effState(value));
+    el.title = "Green ≥ 60% · Amber ≥ 30% · Red < 30%";
   }
 
   function setText(id, value) {
@@ -1222,6 +1249,8 @@
       if (!el) return;
       const view = el.closest(".view");
       if (view && view.hidden) return;
+      const pane = el.closest("[data-overview-panel], [data-asset-panel], [data-config-panel]");
+      if (pane && pane.hidden) return;
       const cached = state.bubbles[id];
       renderBubbleMap(id, cached.rows, cached.config);
     });
@@ -1238,7 +1267,10 @@
         return [groupDisplay(state.groupBy), podStatusTextFor(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload)].filter(Boolean).join(" · ");
       },
       format: function (value) { return money(value, true); },
-      onClick: drillInto
+      onClick: function (row) {
+        setOverviewTab("breakdown");
+        drillInto(row);
+      }
     });
   }
 
@@ -1324,7 +1356,7 @@
     } else if (group === "workload" && groups.workload) {
       pushDrill({ kind: "workload", value: groups.workload, label: "workload " + groups.workload }, "pod");
     } else if (group === "pod" && groups.pod) {
-      pushDrill({ kind: "pod", value: groups.pod, label: "pod " + groups.pod }, "pod");
+      return;
     } else if (group === "node" && groups.node) {
       pushDrill({ kind: "node", value: groups.node, label: "node " + groups.node }, "workload");
     } else if (group === "cluster" && groups.cluster) {
@@ -1361,16 +1393,23 @@
     crumbs.innerHTML = parts.join("");
   }
 
+  function nextDrillGroup(kind) {
+    if (kind === "namespace") return "workload";
+    if (kind === "node" || kind === "label") return "workload";
+    if (kind === "workload" || kind === "pod") return "pod";
+    return state.groupBy;
+  }
+
   function drillTo(index) {
     if (index === "reset") {
       state.drillTrail = [];
       state.groupBy = "namespace";
     } else {
-      const entry = state.drillTrail[Number(index)];
-      state.drillTrail = state.drillTrail.slice(0, Number(index));
-      if (entry) {
-        state.groupBy = entry.kind === "label" ? "label:" + entry.key : entry.kind;
-      }
+      const position = Number(index);
+      const entry = state.drillTrail[position];
+      if (!entry) return;
+      state.drillTrail = state.drillTrail.slice(0, position + 1);
+      state.groupBy = nextDrillGroup(entry.kind);
     }
     renderDrillbar();
     renderLabelOptions(state.labelKeys);
@@ -1426,7 +1465,8 @@
       fetchJSON("/api/v1/settings/exclusions"),
       fetchJSON("/api/v1/labels?" + params.toString()),
       fetchJSON("/api/v1/settings/savings"),
-      fetchJSON("/api/v1/settings/schedules")
+      fetchJSON("/api/v1/settings/schedules"),
+      fetchJSON("/api/v1/admin/overview").catch(function () { return null; })
     ]);
     const labels = data[0].settings || {};
     const exclusions = data[1].settings || {};
@@ -1453,6 +1493,7 @@
       commitments: Array.isArray(savings.commitments) ? savings.commitments : []
     };
     state.schedules = Array.isArray(data[4].schedules) ? data[4].schedules : [];
+    if (data[5]) state.adminOverview = data[5];
     state.allLabelKeys = data[2].keys || [];
     state.labelsDirty = false;
     renderLabelConfig();
@@ -1887,33 +1928,96 @@
     return date.toLocaleString();
   }
 
+  function renderScheduleRuntime() {
+    const badge = $("schedule-runtime-badge");
+    const text = $("schedule-runtime-text");
+    const button = $("schedule-provider-btn");
+    if (!badge || !text) return;
+    const overview = state.adminOverview || {};
+    const argo = !!(overview.argoCD && overview.argoCD.runtimeEnabled);
+    const direct = !!(overview.direct && overview.direct.runtimeEnabled);
+    let label = "no provider";
+    let message = "Provider status unavailable. Check Config → ArgoCD.";
+    if (argo && direct) {
+      label = "providers ready";
+      message = "ArgoCD and direct in-cluster delivery are enabled. Schedules apply to matching workloads.";
+    } else if (argo) {
+      label = "argocd ready";
+      message = "ArgoCD is enabled. Schedules apply to workloads mapped in ArgoCD.";
+    } else if (direct) {
+      label = "direct ready";
+      message = "Direct in-cluster delivery is enabled. Schedules apply without ArgoCD.";
+    } else if (state.adminOverview) {
+      label = "no provider";
+      message = "No delivery provider is enabled. Schedules are saved, but no replica change will be applied.";
+    }
+    badge.textContent = label;
+    badge.className = "state-badge " + ((argo || direct) ? "visible" : "hidden");
+    text.textContent = message;
+    if (button) {
+      button.textContent = (argo || direct) ? "ArgoCD settings" : "Enable a provider";
+    }
+  }
+
+  function scheduleWindowText(start, end) {
+    if (start === end) return "all day";
+    return start + "–" + end + (clockMinutes(end) <= clockMinutes(start) ? " (overnight)" : "");
+  }
+
+  function updateSchedulePreview() {
+    const target = $("schedule-preview");
+    if (!target) return;
+    const enabled = $("schedule-enabled").checked;
+    const days = selectedDays("schedule-days").map(dayLabel);
+    const replicas = Number($("schedule-replicas").value || 1);
+    const scaleZero = $("schedule-scale-zero").checked;
+    const start = $("schedule-start").value || "09:00";
+    const end = $("schedule-end").value || "18:00";
+    const timezone = String($("schedule-timezone").value || "UTC").trim() || "UTC";
+    if (!enabled) {
+      target.textContent = "Disabled: this schedule is saved but kubeco will not change the replica count.";
+      updateScheduleGain();
+      return;
+    }
+    if (!days.length) {
+      target.textContent = "Select at least one active day to run this schedule.";
+      updateScheduleGain();
+      return;
+    }
+    const outside = scaleZero ? "scale to 0 replicas" : "keep " + replicas + " replica(s)";
+    target.textContent = "Active " + days.join(", ") + " · " + scheduleWindowText(start, end) + " " + timezone + " → " + replicas + " replica(s). Outside: " + outside + ".";
+    updateScheduleGain();
+  }
+
   function renderSchedules() {
+    renderScheduleRuntime();
     const list = $("schedule-list");
     const schedules = state.schedules || [];
     setText("schedules-count", schedules.length + " configured");
     if (!list) return;
     if (!schedules.length) {
-      list.innerHTML = '<div class="empty">No workload schedules configured.</div>';
+      list.innerHTML = '<div class="empty">No workload schedules configured. Open a workload and use Act → Schedule to add one.</div>';
       return;
     }
     list.innerHTML = schedules.map(function (schedule) {
       const days = (schedule.operatingDays || []).map(dayLabel).join(", ") || "—";
-      let status = "disabled";
+      let status = "disabled · will not run";
       if (schedule.enabled) {
-        if (schedule.active) status = "active · " + schedule.replicas + " replicas";
-        else if (schedule.scaleToZero) status = "outside hours · scaled to 0";
-        else status = "outside hours · " + schedule.replicas + " replicas";
+        if (schedule.active) status = "active now · keeping " + schedule.replicas;
+        else if (schedule.scaleToZero) status = "outside hours · 0 replicas";
+        else status = "outside hours · keeping " + schedule.replicas;
       }
       const tone = schedule.enabled && schedule.active ? "visible" : "hidden";
+      const windowText = scheduleWindowText(schedule.operatingStart, schedule.operatingEnd);
       return '<div class="schedule-item">' +
         '<div class="schedule-main">' +
           '<span class="schedule-name">' + esc(schedule.name || schedule.workload) + '</span>' +
           '<span class="schedule-target mono">' + esc([schedule.cluster, schedule.namespace, schedule.workload, schedule.kind].filter(Boolean).join(" / ")) + '</span>' +
-          '<span class="schedule-window mono">' + esc(days + " · " + schedule.operatingStart + "–" + schedule.operatingEnd + " " + schedule.operatingTimezone) + '</span>' +
+          '<span class="schedule-window mono">' + esc(days + " · " + windowText + " " + schedule.operatingTimezone + " · " + schedule.replicas + " during active hours") + '</span>' +
         '</div>' +
         '<div class="schedule-state">' +
           '<span class="state-badge ' + tone + '">' + esc(status) + '</span>' +
-          '<span class="schedule-next mono">next: ' + esc(formatScheduleWhen(schedule.nextChange)) + '</span>' +
+          '<span class="schedule-next mono">next change: ' + esc(formatScheduleWhen(schedule.nextChange)) + '</span>' +
         '</div>' +
         '<div class="schedule-buttons">' +
           '<button class="ghost mini" type="button" data-edit-schedule="' + esc(schedule.id) + '">Edit</button>' +
@@ -1923,44 +2027,162 @@
     }).join("");
   }
 
+  function browserTimezone() {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    } catch (err) {
+      return "UTC";
+    }
+  }
+
+  function applySchedulePreset(name) {
+    if (name === "always") {
+      setDayPicker("schedule-days", [1, 2, 3, 4, 5, 6, 7]);
+      $("schedule-start").value = "00:00";
+      $("schedule-end").value = "00:00";
+      $("schedule-scale-zero").checked = false;
+      $("schedule-enabled").checked = true;
+    } else {
+      setDayPicker("schedule-days", [1, 2, 3, 4, 5]);
+      $("schedule-start").value = "09:00";
+      $("schedule-end").value = "18:00";
+      $("schedule-scale-zero").checked = true;
+      $("schedule-enabled").checked = true;
+    }
+    updateSchedulePreview();
+  }
+
+  function scheduleForTarget(target) {
+    if (!target) return null;
+    return (state.schedules || []).find(function (schedule) {
+      if (schedule.cluster !== target.cluster) return false;
+      if (schedule.namespace !== target.namespace) return false;
+      if (schedule.workload !== target.workload) return false;
+      return !schedule.kind || !target.kind || schedule.kind === target.kind;
+    }) || null;
+  }
+
+  function defaultScheduleForTarget(target) {
+    return {
+      id: "",
+      cluster: target.cluster || "",
+      namespace: target.namespace || "",
+      workload: target.workload || "",
+      kind: target.kind || "Deployment",
+      enabled: true,
+      replicas: 1,
+      scaleToZero: true,
+      operatingDays: [1, 2, 3, 4, 5],
+      operatingStart: "09:00",
+      operatingEnd: "18:00",
+      operatingTimezone: browserTimezone()
+    };
+  }
+
+  function renderActionSchedule(schedule) {
+    const box = $("action-schedule");
+    if (!box) return;
+    if (schedule) {
+      const days = (schedule.operatingDays || []).map(dayLabel).join(", ") || "—";
+      const outside = schedule.scaleToZero ? "0 replicas" : schedule.replicas + " replica(s)";
+      let text = days + " · " + scheduleWindowText(schedule.operatingStart, schedule.operatingEnd) + " " + schedule.operatingTimezone + " → " + schedule.replicas + " replica(s). Outside: " + outside + ".";
+      if (!schedule.enabled) text += " Currently disabled.";
+      else if (schedule.active) text += " Active now.";
+      else text += " Outside active hours now.";
+      if (schedule.nextChange) text += " Next change " + formatScheduleWhen(schedule.nextChange) + ".";
+      box.textContent = text;
+    } else {
+      box.textContent = "No schedule configured for this workload.";
+    }
+    box.hidden = false;
+    const button = $("action-schedule-edit");
+    if (button && $("schedule-form").hidden) button.textContent = schedule ? "Edit schedule" : "Add schedule";
+  }
+
+  function openScheduleEditor(schedule) {
+    if (!actionState) return;
+    const target = actionState;
+    const value = schedule || defaultScheduleForTarget(target);
+    $("schedule-id").value = value.id || "";
+    $("schedule-cluster").value = target.cluster || value.cluster || "";
+    $("schedule-namespace").value = target.namespace || value.namespace || "";
+    $("schedule-workload").value = target.workload || value.workload || "";
+    $("schedule-kind").value = target.kind || value.kind || "Deployment";
+    $("schedule-replicas").value = String(value.replicas || 1);
+    $("schedule-start").value = value.operatingStart || "09:00";
+    $("schedule-end").value = value.operatingEnd || "18:00";
+    $("schedule-timezone").value = value.operatingTimezone || browserTimezone();
+    $("schedule-enabled").checked = value.id ? !!value.enabled : true;
+    $("schedule-scale-zero").checked = value.id ? !!value.scaleToZero : true;
+    setDayPicker("schedule-days", value.operatingDays || [1, 2, 3, 4, 5]);
+    $("schedule-remove").hidden = !value.id;
+    $("schedule-form").hidden = false;
+    $("action-schedule-edit").textContent = "Close editor";
+    updateSchedulePreview();
+  }
+
+  function closeScheduleEditor(silent) {
+    const form = $("schedule-form");
+    if (!form) return;
+    form.hidden = true;
+    $("schedule-remove").hidden = true;
+    if (!silent) renderActionSchedule(scheduleForTarget(actionState));
+  }
+
+  function toggleScheduleEditor() {
+    if (!actionState) return;
+    if (!$("schedule-form").hidden) {
+      closeScheduleEditor();
+      return;
+    }
+    openScheduleEditor(scheduleForTarget(actionState));
+  }
+
   function resetScheduleForm() {
     const form = $("schedule-form");
     if (form) form.reset();
+    const target = actionState || {};
     $("schedule-id").value = "";
+    $("schedule-cluster").value = target.cluster || "";
+    $("schedule-namespace").value = target.namespace || "";
+    $("schedule-workload").value = target.workload || "";
+    $("schedule-kind").value = target.kind || "Deployment";
     $("schedule-replicas").value = "1";
     $("schedule-start").value = "09:00";
     $("schedule-end").value = "18:00";
-    $("schedule-timezone").value = "UTC";
+    $("schedule-timezone").value = browserTimezone();
     $("schedule-enabled").checked = true;
     $("schedule-scale-zero").checked = true;
+    $("schedule-remove").hidden = true;
     setDayPicker("schedule-days", [1, 2, 3, 4, 5]);
+    updateSchedulePreview();
   }
 
   function editSchedule(id) {
     const schedule = (state.schedules || []).find(function (item) { return item.id === id; });
     if (!schedule) return;
-    $("schedule-id").value = schedule.id || "";
-    $("schedule-cluster").value = schedule.cluster || "";
-    $("schedule-namespace").value = schedule.namespace || "";
-    $("schedule-workload").value = schedule.workload || "";
-    $("schedule-kind").value = schedule.kind || "Deployment";
-    $("schedule-replicas").value = String(schedule.replicas || 1);
-    $("schedule-start").value = schedule.operatingStart || "09:00";
-    $("schedule-end").value = schedule.operatingEnd || "18:00";
-    $("schedule-timezone").value = schedule.operatingTimezone || "UTC";
-    $("schedule-enabled").checked = !!schedule.enabled;
-    $("schedule-scale-zero").checked = !!schedule.scaleToZero;
-    setDayPicker("schedule-days", schedule.operatingDays || [1, 2, 3, 4, 5]);
+    openActionForTarget({
+      cluster: schedule.cluster,
+      namespace: schedule.namespace,
+      workload: schedule.workload,
+      kind: schedule.kind || "Deployment",
+      cpu: 0,
+      ram: 0
+    }, { editSchedule: true });
   }
 
   async function saveScheduleForm(event) {
     event.preventDefault();
+    if (!actionState) {
+      showError(new Error("Open a workload first."));
+      return;
+    }
     const schedule = {
       id: $("schedule-id").value,
-      cluster: String($("schedule-cluster").value || "").trim(),
-      namespace: String($("schedule-namespace").value || "").trim(),
-      workload: String($("schedule-workload").value || "").trim(),
-      kind: $("schedule-kind").value,
+      cluster: actionState.cluster || String($("schedule-cluster").value || "").trim(),
+      namespace: actionState.namespace || String($("schedule-namespace").value || "").trim(),
+      workload: actionState.workload || String($("schedule-workload").value || "").trim(),
+      kind: actionState.kind || $("schedule-kind").value || "Deployment",
       replicas: Number($("schedule-replicas").value || 1),
       enabled: $("schedule-enabled").checked,
       scaleToZero: $("schedule-scale-zero").checked,
@@ -1978,19 +2200,15 @@
       return;
     }
     try {
-      const data = await fetchJSON("/api/v1/settings/schedules", {
+      await fetchJSON("/api/v1/settings/schedules", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(schedule)
       });
-      const saved = data.schedule;
-      if (saved) {
-        const index = state.schedules.findIndex(function (item) { return item.id === saved.id; });
-        if (index === -1) state.schedules.push(saved); else state.schedules[index] = saved;
-      }
       await loadSchedules();
-      resetScheduleForm();
+      closeScheduleEditor();
       hideError();
+      setActionResult(true, "Schedule saved.");
     } catch (err) {
       showError(err);
     }
@@ -2000,6 +2218,7 @@
     const data = await fetchJSON("/api/v1/settings/schedules");
     state.schedules = Array.isArray(data.schedules) ? data.schedules : [];
     renderSchedules();
+    if (actionState) renderActionSchedule(scheduleForTarget(actionState));
   }
 
   async function deleteSchedule(id) {
@@ -2009,7 +2228,7 @@
     try {
       await fetchJSON("/api/v1/settings/schedules/" + encodeURIComponent(id), { method: "DELETE" });
       await loadSchedules();
-      resetScheduleForm();
+      closeScheduleEditor();
       hideError();
     } catch (err) {
       showError(err);
@@ -2105,9 +2324,19 @@
       });
     }
     const scheduleForm = $("schedule-form");
-    if (scheduleForm) scheduleForm.addEventListener("submit", saveScheduleForm);
+    if (scheduleForm) {
+      scheduleForm.addEventListener("submit", saveScheduleForm);
+      scheduleForm.addEventListener("input", updateSchedulePreview);
+      scheduleForm.addEventListener("change", updateSchedulePreview);
+    }
     const scheduleReset = $("schedule-reset");
     if (scheduleReset) scheduleReset.addEventListener("click", function () { resetScheduleForm(); hideError(); });
+    const scheduleRemove = $("schedule-remove");
+    if (scheduleRemove) scheduleRemove.addEventListener("click", function () { if ($("schedule-id").value) deleteSchedule($("schedule-id").value); });
+    const scheduleToggle = $("action-schedule-edit");
+    if (scheduleToggle) scheduleToggle.addEventListener("click", toggleScheduleEditor);
+    const scheduleProvider = $("schedule-provider-btn");
+    if (scheduleProvider) scheduleProvider.addEventListener("click", openArgoSettings);
     const scheduleList = $("schedule-list");
     if (scheduleList) {
       scheduleList.addEventListener("click", function (event) {
@@ -2124,8 +2353,12 @@
         if (!button) return;
         button.classList.toggle("on");
         button.setAttribute("aria-pressed", button.classList.contains("on") ? "true" : "false");
+        updateSchedulePreview();
       });
     }
+    document.querySelectorAll("[data-schedule-preset]").forEach(function (button) {
+      button.addEventListener("click", function () { applySchedulePreset(button.dataset.schedulePreset); });
+    });
     resetScheduleForm();
     syncCommitmentScope();
     syncExclusionField();
@@ -2238,7 +2471,7 @@
       const actionCell = canAct
         ? '<span class="row-actions"><button class="ghost mini history-btn" type="button" data-history-source="breakdown" data-history-idx="' + index + '">History</button><button class="ghost mini act-btn" type="button" data-act-source="breakdown" data-act-idx="' + index + '">Act</button></span>'
         : '<span class="dim" title="Group by cluster + workload to act">—</span>';
-      return '<tr class="clickable" data-idx="' + index + '">' +
+      return '<tr class="' + (state.groupBy === "pod" ? "" : "clickable") + '" data-idx="' + index + '">' +
         '<td><span class="cell-name"><span class="dot" style="opacity:' + (0.9 - Math.min(index, 8) * 0.07).toFixed(2) + '"></span>' + esc(name) + status + '</span></td>' +
         '<td class="num">' + esc(money(row.totalCost)) + '</td>' +
         '<td class="num dim">' + esc(money(row.cpuCost)) + '</td>' +
@@ -2252,6 +2485,7 @@
   }
 
   function renderClusters(clusters) {
+    state.clusters = (clusters || []).map(function (c) { return c.cluster; }).filter(Boolean);
     setKPI("clusters", clusters.length, clusters.length === 1 ? "cluster reporting" : "clusters reporting");
     const select = $("cluster");
     const current = state.cluster;
@@ -2277,6 +2511,13 @@
     if (state.window === "10m" || state.window === "1h" || state.window === "6h" || state.window === "24h") {
       return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     }
+    return date.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
+
+  function budgetDateLabel(ts) {
+    if (!ts) return "period end";
+    const date = new Date(ts);
+    if (isNaN(date.getTime())) return "period end";
     return date.toLocaleDateString([], { month: "short", day: "numeric" });
   }
 
@@ -2603,14 +2844,17 @@
       return;
     }
     const split = Math.floor(points.length / 2);
+    const secondCount = points.length - split;
     const total = points.reduce(function (acc, point) { return acc + point.total; }, 0);
     const movers = data.series.map(function (name, index) {
-      let first = 0, second = 0;
+      let firstSum = 0, secondSum = 0;
       const values = points.map(function (point) {
         const value = point.values[name] || 0;
         return value;
       });
-      values.forEach(function (value, i) { if (i < split) first += value; else second += value; });
+      values.forEach(function (value, i) { if (i < split) firstSum += value; else secondSum += value; });
+      const first = split > 0 ? firstSum / split : 0;
+      const second = secondCount > 0 ? secondSum / secondCount : 0;
       const delta = second - first;
       const pct = first > 0 ? delta / first : (second > 0 ? 1 : 0);
       return { name: name, index: index, first: first, second: second, delta: delta, pct: pct, values: values };
@@ -2618,7 +2862,7 @@
       return Math.abs(mover.delta) > 1e-9 || mover.second > 0;
     }).sort(function (a, b) { return Math.abs(b.delta) - Math.abs(a.delta); });
 
-    setText("history-movers-meta", movers.length + " series · " + split + "/" + (points.length - split) + " bucket halves");
+    setText("history-movers-meta", movers.length + " series · " + split + "/" + secondCount + " buckets · avg per bucket");
     if (!movers.length) {
       body.innerHTML = '<tr><td colspan="6" class="empty">No movement detected in this range.</td></tr>';
       return;
@@ -2867,14 +3111,41 @@
       return;
     }
     list.innerHTML = budgets.map(function (b) {
-      const scope = b.scopeType === "global" ? "all clusters" : b.scopeType.replace("label", "label") + " · " + b.scopeValue;
-      return '<div class="list-item">' +
+      const scope = b.scopeType === "global" ? "all clusters" : b.scopeType + " · " + b.scopeValue;
+      const amount = Number(b.amount || 0);
+      const spent = Number(b.spent || 0);
+      const ratio = Math.max(0, Number(b.ratio || 0));
+      const projected = Number(b.projected == null ? spent : b.projected);
+      const projectedRatio = Math.max(0, Number(b.projectedRatio || 0));
+      const status = b.status || "ok";
+      const statusLabel = status === "critical" ? "over" : (status === "warning" ? "watch" : "ok");
+      const width = Math.min(100, ratio * 100);
+      const projectedWidth = Math.min(100, projectedRatio * 100);
+      const projectedOver = projectedRatio >= 1;
+      const showProjection = b.period !== "rolling30d" && projected > 0;
+      let warnRatio = Number(b.warnRatio || 0.8);
+      if (warnRatio <= 0 || warnRatio > 1) warnRatio = 0.8;
+      const warnPct = Math.round(warnRatio * 100);
+      const end = budgetDateLabel(b.periodEnd);
+      const elapsedPct = Math.round(Math.max(0, Math.min(1, Number(b.elapsedRatio || 0))) * 100);
+      const projection = b.period === "rolling30d"
+        ? "Rolling 30d · spent to date · no forward projection"
+        : "At this pace: " + money(projected, false, b.currency) + " of " + money(amount, false, b.currency) + " (" + (projectedRatio * 100).toFixed(0) + "%) by " + end + " · " + elapsedPct + "% of period elapsed";
+      return '<div class="list-item budget-item">' +
         '<div class="li-main">' +
-        '<div class="li-title">' + esc(b.name) + ' <span class="badge">' + esc(b.period) + '</span></div>' +
-        '<div class="li-sub">' + esc(scope) + '</div>' +
+        '<div class="li-title">' + esc(b.name) +
+        ' <span class="badge ' + esc(status) + '">' + esc(statusLabel) + '</span>' +
+        ' <span class="badge">' + esc(b.period) + '</span>' +
+        ' <span class="badge">warn ' + warnPct + '%</span></div>' +
+        '<div class="li-sub">' + esc(scope) + ' · ' + esc(money(spent, false, b.currency)) + ' / ' + esc(money(amount, false, b.currency)) + ' · ' + (ratio * 100).toFixed(0) + '%</div>' +
+        '<div class="budget-track" title="' + esc((ratio * 100).toFixed(1) + "% spent") + '">' +
+        '<div class="budget-fill ' + esc(status) + '" style="width:' + width.toFixed(1) + '%"></div>' +
+        (showProjection ? '<span class="budget-proj' + (projectedOver ? ' over' : '') + '" style="left:' + projectedWidth.toFixed(1) + '%" title="At this pace: ' + esc((projectedRatio * 100).toFixed(0)) + '% of budget"></span>' : '') +
+        '</div>' +
+        '<div class="li-sub budget-projection' + (projectedOver ? ' over' : '') + '" title="Linear projection from spend so far and elapsed time in the current period. Not a forecast.">' + esc(projection) + '</div>' +
         '</div>' +
         '<div class="li-side">' +
-        '<span class="li-amount">' + esc(money(b.amount, false, b.currency)) + '</span>' +
+        '<span class="li-amount">' + esc(money(amount, false, b.currency)) + '</span>' +
         '<button class="icon-btn" data-del="' + esc(b.id) + '" title="Delete budget" aria-label="Delete budget">×</button>' +
         '</div></div>';
     }).join("");
@@ -2907,25 +3178,40 @@
     const from = new Date(data.from).getTime();
     const to = new Date(data.to).getTime();
     const hours = Math.max(1, (to - from) / 36e5);
-    setText("eff-waste", money(data.totalWaste));
-    setText("eff-total-sub", pct(data.totalEfficiency) + " cost-weighted efficiency");
-    setText("eff-cpu", pct(data.cpuEfficiency));
-    setText("eff-ram", pct(data.ramEfficiency));
+    const workloadWaste = data.nonStorageWaste != null
+      ? Number(data.nonStorageWaste || 0)
+      : Math.max(0, Number(data.totalWaste || 0) - Number(data.pvWasteCost || 0));
+    setText("eff-waste", money(workloadWaste));
+    const workloadEfficiency = data.workloadEfficiency != null ? data.workloadEfficiency : data.totalEfficiency;
+    setEffValue("eff-total-eff", data.overallEfficiency != null ? data.overallEfficiency : data.totalEfficiency);
+    setText("eff-overall-sub", "workload " + pct(workloadEfficiency) + " · idle = 0%");
+    setEffValue("eff-cpu", data.cpuEfficiency);
+    setEffValue("eff-ram", data.ramEfficiency);
     setText("eff-idle", money(data.idleCost));
     setText("eff-unalloc", money(data.unallocatedCost));
     const pvWaste = data.pvWaste || [];
-    let pvCapacity = 0, pvMonthly = 0;
-    for (const volume of pvWaste) {
-      pvCapacity += Number(volume.capacityBytes || 0);
-      pvMonthly += Number(volume.monthlyCost || 0);
+    const pvTotalRows = Number(data.pvWasteCount != null ? data.pvWasteCount : pvWaste.length);
+    let pvCapacity = Number(data.pvWasteCapacityBytes != null ? data.pvWasteCapacityBytes : 0);
+    let pvMonthly = Number(data.pvWasteMonthlyCost != null ? data.pvWasteMonthlyCost : 0);
+    if (data.pvWasteCapacityBytes == null || data.pvWasteMonthlyCost == null) {
+      for (const volume of pvWaste) {
+        if (data.pvWasteCapacityBytes == null) pvCapacity += Number(volume.capacityBytes || 0);
+        if (data.pvWasteMonthlyCost == null) pvMonthly += Number(volume.monthlyCost || 0);
+      }
     }
     setText("eff-pv-waste", money(pvMonthly));
-    setText("eff-pv-waste-sub", pvWaste.length + " unmounted · " + formatBytes(pvCapacity));
-    setText("eff-pv-waste-meta", pvWaste.length + " claims · " + formatBytes(pvCapacity));
+    setText("eff-pv-count", pvTotalRows);
+    setText("eff-pv-capacity", formatBytes(pvCapacity));
+    setText("eff-pv-waste-meta", pvTotalRows + " claims · " + formatBytes(pvCapacity));
+    renderPager("effPvs", pvTotalRows);
+    renderSortHeaders("effPvs");
     const pvWasteBody = $("eff-pv-waste-body");
     if (pvWasteBody) {
       if (!pvWaste.length) {
-        pvWasteBody.innerHTML = '<tr><td colspan="6" class="empty">No unmounted PVCs in this window.</td></tr>';
+        const message = state.pvWasteQuery
+          ? 'No unmounted PVCs match “' + esc(state.pvWasteQuery) + '”.'
+          : 'No unmounted PVCs in this window.';
+        pvWasteBody.innerHTML = '<tr><td colspan="6" class="empty">' + message + '</td></tr>';
       } else {
         pvWasteBody.innerHTML = pvWaste.map(function (volume) {
           return '<tr>' +
@@ -2940,7 +3226,8 @@
       }
     }
     const totalRows = Number(data.totalRows != null ? data.totalRows : rows.length);
-    setText("eff-count", totalRows + " rows · click to drill");
+    const coverage = coverageText(data, hours);
+    setText("eff-count", totalRows + " rows" + (coverage ? " · " + coverage : "") + " · click to drill");
     renderPager("efficiency", totalRows);
     renderSortHeaders("efficiency");
     const body = $("efficiency-body");
@@ -2950,6 +3237,7 @@
       return;
     }
     body.innerHTML = rows.map(function (row, index) {
+      const rowHours = Number(row.coverageHours || hours) || hours;
       const managed = deliveryManagedFor(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload);
       const canAct = !!(row.groups && row.groups.workload && (row.groups.cluster || state.cluster || managed.length));
       const badges = deliveryBadgesHTML("efficiency", index, managed);
@@ -2957,14 +3245,14 @@
       const actionCell = canAct
         ? '<span class="row-actions"><button class="ghost mini history-btn" type="button" data-history-source="efficiency" data-history-idx="' + index + '">History</button><button class="ghost mini act-btn" type="button" data-act-source="efficiency" data-act-idx="' + index + '">Act</button></span>'
         : '<span class="dim" title="Group by cluster + workload to act">—</span>';
-      return '<tr class="clickable" data-idx="' + index + '">' +
+      return '<tr class="' + (state.groupBy === "pod" ? "" : "clickable") + '" data-idx="' + index + '">' +
         '<td><span class="cell-name">' + esc(rowLabel(row.groups)) + badges + status + '</span></td>' +
         '<td class="num">' + esc(money(row.totalCost)) + '</td>' +
         '<td class="num waste-col">' + esc(money(row.wasteCost)) + '</td>' +
-        '<td class="num dim col-detail">' + esc(formatCores(row.cpuRequestHours / hours)) + '</td>' +
-        '<td class="num dim col-detail">' + esc(formatCores(row.cpuUsageHours / hours)) + '</td>' +
-        '<td class="num dim col-detail">' + esc(formatBytes(row.ramRequestByteHours / hours)) + '</td>' +
-        '<td class="num dim col-detail">' + esc(formatBytes(row.ramUsageByteHours / hours)) + '</td>' +
+        '<td class="num dim col-detail">' + esc(formatCores(row.cpuRequestHours / rowHours)) + '</td>' +
+        '<td class="num dim col-detail">' + esc(formatCores(row.cpuUsageHours / rowHours)) + '</td>' +
+        '<td class="num dim col-detail">' + esc(formatBytes(row.ramRequestByteHours / rowHours)) + '</td>' +
+        '<td class="num dim col-detail">' + esc(formatBytes(row.ramUsageByteHours / rowHours)) + '</td>' +
         '<td class="num">' + effBar(row.cpuEfficiency) + '</td>' +
         '<td class="num">' + effBar(row.ramEfficiency) + '</td>' +
         '<td>' + effBar(row.totalEfficiency) + '</td>' +
@@ -3053,14 +3341,16 @@
     setText("savings-total", money(data.totalMonthlySavings));
     setText("savings-idle", money(data.idleMonthlySavings));
     setText("savings-cost", money(data.totalCost));
-    setText("savings-window", (Number(data.windowHours || 0)).toFixed(0) + "h window");
+    const savingsHours = Number(data.windowHours || 0);
+    const savingsCoverage = coverageText(data, savingsHours);
+    setText("savings-window", savingsHours > 0 ? formatHourSpan(savingsHours) + " window" + (savingsCoverage ? " · " + savingsCoverage : "") : "—");
     const pvWaste = data.pvWaste || [];
     let pvCapacity = 0;
     for (const volume of pvWaste) pvCapacity += Number(volume.capacityBytes || 0);
     setText("savings-pv", money(data.pvWasteMonthlySavings || 0));
     const idleCpu = Number(state.savingsSettings.abandonedCpuThresholdCores || 0);
     const idleRam = Number(state.savingsSettings.abandonedRamThresholdBytes || 0);
-    setText("savings-note", "Idle/abandoned = average CPU usage below " + idleCpu.toFixed(3) + " cores and RAM usage below " + formatBytes(idleRam) + " over the window. Its full cost is counted as savings.");
+    setText("savings-note", "Idle/abandoned = average CPU usage below " + idleCpu.toFixed(3) + " cores and RAM usage below " + formatBytes(idleRam) + " over observed data in the selected window. Its full cost is counted as savings.");
     setText("savings-pv-meta", pvWaste.length + " claims · " + formatBytes(pvCapacity));
     const pvBody = $("savings-pv-body");
     if (pvBody) {
@@ -3131,6 +3421,98 @@
   }
 
 
+  function signedCores(value) {
+    const n = Number(value || 0);
+    if (Math.abs(n) < 1e-9) return "—";
+    return (n > 0 ? "" : "-") + formatCores(Math.abs(n));
+  }
+
+  function signedBytes(value) {
+    const n = Number(value || 0);
+    if (Math.abs(n) < 1) return "—";
+    return (n > 0 ? "" : "-") + formatBytes(Math.abs(n));
+  }
+
+  function renderRealizedSavings(data) {
+    state.currency = data.currency || state.currency;
+    const items = data.items || [];
+    setText("realized-total", money(data.totalRealizedSavings || 0));
+    setText("realized-monthly", money(data.totalMonthlySavings || 0));
+    setText("realized-estimated", Number(data.estimatedActions || 0));
+    setText("realized-skipped", Number(data.unestimatedActions || 0));
+    setText("realized-window", state.window);
+    const cpuPrice = Number(data.cpuPricePerCoreHour || 0);
+    const ramGiB = Number(data.ramPricePerByteHour || 0) * Math.pow(1024, 3);
+    setText("realized-prices", "CPU " + moneyFine(cpuPrice) + "/core-h · RAM " + moneyFine(ramGiB) + "/GiB-h");
+    setText("realized-meta", items.length + " action" + (items.length === 1 ? "" : "s") + " · " + Number(data.estimatedActions || 0) + " estimated · run-rate " + money(data.totalMonthlySavings || 0));
+
+    const body = $("realized-body");
+    if (body) {
+      if (!items.length) {
+        body.innerHTML = '<tr><td colspan="8" class="empty">No actions recorded in this window.</td></tr>';
+      } else {
+        body.innerHTML = items.map(function (item) {
+          const name = [item.namespace, item.workload].filter(Boolean).join(" / ") || item.workload || "—";
+          const cls = item.realizedSavings > 0 ? "mover-down" : (item.realizedSavings < 0 ? "mover-up" : "");
+          const monthly = item.estimated ? money(item.monthlySavings) : '<span class="dim">—</span>';
+          const savings = item.estimated ? money(item.realizedSavings) : '<span class="dim">—</span>';
+          const reason = item.reason ? ' <span class="dim">' + esc(item.reason) + '</span>' : "";
+          const actionLabel = item.actor === "scheduler" && item.action === "scale" ? "schedule" : (item.action || "—");
+          return '<tr>' +
+            '<td class="dim">' + esc(auditWhen(item.timestamp)) + '</td>' +
+            '<td><span class="cell-name">' + esc(name) + '</span><span class="dim">' + esc([item.cluster, item.kind, item.actor].filter(Boolean).join(" · ")) + '</span></td>' +
+            '<td><span class="tag">' + esc(String(actionLabel).toUpperCase()) + '</span></td>' +
+            '<td class="num dim">' + esc(signedCores(item.cpuSavedCores)) + '</td>' +
+            '<td class="num dim">' + esc(signedBytes(item.ramSavedBytes)) + '</td>' +
+            '<td class="num dim">' + monthly + '</td>' +
+            '<td class="num ' + cls + '">' + savings + '</td>' +
+            '<td><span class="tag">' + esc(String(item.status || "—").toUpperCase()) + '</span>' + reason + '</td>' +
+            '</tr>';
+        }).join("");
+      }
+    }
+
+    const byWorkload = new Map();
+    items.forEach(function (item) {
+      if (!item.estimated) return;
+      const key = [item.cluster || "", item.namespace || "", item.workload || ""].join("|");
+      if (!byWorkload.has(key)) {
+        byWorkload.set(key, {
+          cluster: item.cluster || "",
+          namespace: item.namespace || "",
+          workload: item.workload || "",
+          actions: 0,
+          savings: 0,
+          last: item.timestamp
+        });
+      }
+      const entry = byWorkload.get(key);
+      entry.actions += 1;
+      entry.savings += Number(item.realizedSavings || 0);
+      if (new Date(item.timestamp).getTime() > new Date(entry.last).getTime()) entry.last = item.timestamp;
+    });
+    const grouped = Array.from(byWorkload.values()).sort(function (a, b) { return b.savings - a.savings; }).slice(0, 10);
+    setText("realized-workload-meta", grouped.length + " workloads");
+    const workloadBody = $("realized-workloads-body");
+    if (workloadBody) {
+      if (!grouped.length) {
+        workloadBody.innerHTML = '<tr><td colspan="5" class="empty">No realized savings yet.</td></tr>';
+      } else {
+        workloadBody.innerHTML = grouped.map(function (entry) {
+          const name = [entry.namespace, entry.workload].filter(Boolean).join(" / ") || entry.workload || "—";
+          const cls = entry.savings > 0 ? "mover-down" : (entry.savings < 0 ? "mover-up" : "");
+          return '<tr>' +
+            '<td><span class="cell-name">' + esc(name) + '</span></td>' +
+            '<td class="dim">' + esc(entry.cluster || "—") + '</td>' +
+            '<td class="num dim">' + esc(entry.actions) + '</td>' +
+            '<td class="num ' + cls + '">' + esc(money(entry.savings)) + '</td>' +
+            '<td class="dim">' + esc(auditWhen(entry.last)) + '</td>' +
+            '</tr>';
+        }).join("");
+      }
+    }
+  }
+
   function openKRR() {
     const modal = $("krr-modal");
     if (!modal) return;
@@ -3196,8 +3578,9 @@
       if (status) {
         const summary = data.summary || {};
         status.className = "action-status";
+        const coverage = coverageText(data, 0);
         status.textContent = "Completed · " + Number(summary.krrCovered || 0) + " of " + Number(summary.workloads || 0) +
-          " workloads matched · step " + (data.step || "—") + " · CPU p" + Number(data.cpuPercentile || 0) +
+          " workloads matched · step " + (data.step || "—") + (coverage ? " · " + coverage : "") + " · CPU p" + Number(data.cpuPercentile || 0) +
           " · RAM +" + Number(data.memoryBufferPercent || 0) + "%" +
           (Number(summary.oomKilled || 0) ? " · " + Number(summary.oomKilled) + " OOM bump" + (Number(summary.oomKilled) === 1 ? "" : "s") : "");
       }
@@ -3418,7 +3801,7 @@
       const actionCell = canAct
         ? '<span class="row-actions"><button class="ghost mini history-btn" type="button" data-history-source="eco" data-history-idx="' + index + '">History</button><button class="ghost mini act-btn" type="button" data-act-source="eco" data-act-idx="' + index + '">Act</button></span>'
         : '<span class="dim" title="Group by cluster + workload to act">—</span>';
-      return '<tr class="clickable" data-idx="' + index + '">' +
+      return '<tr class="' + (state.groupBy === "pod" ? "" : "clickable") + '" data-idx="' + index + '">' +
         '<td><span class="cell-name">' + esc(rowLabel(row.groups)) + status + '</span></td>' +
         '<td class="num dim">' + esc(money(row.totalCost)) + '</td>' +
         '<td class="num dim">' + esc(formatCores(row.cpuUsageHours)) + '</td>' +
@@ -3491,12 +3874,19 @@
         const p = new URLSearchParams(params);
         p.set("groupBy", state.groupBy);
         applyTableParams(p, "efficiency");
+        const pv = TABLES.effPvs;
+        p.set("pvLimit", String(pv.limit));
+        p.set("pvOffset", String(pv.offset));
+        p.set("pvSort", pv.sort);
+        p.set("pvOrder", pv.order);
+        if (state.pvWasteQuery) p.set("pvQ", state.pvWasteQuery);
         const bp = new URLSearchParams(params);
         bp.set("groupBy", state.groupBy);
         bp.set("limit", "12");
         bp.set("offset", "0");
         bp.set("sort", "wasteCost");
         bp.set("order", "desc");
+        bp.set("pvLimit", "1");
         const data = await Promise.all([
           fetchJSON("/api/v1/efficiency?" + p.toString()),
           fetchJSON("/api/v1/efficiency?" + bp.toString())
@@ -3538,6 +3928,11 @@
         ]);
         renderSavings(data[0]);
         renderSavingsBubbles(data[1]);
+        if (state.savingsTab === "realized") {
+          const rp = new URLSearchParams(params);
+          rp.set("limit", "1000");
+          renderRealizedSavings(await fetchJSON("/api/v1/savings/realized?" + rp.toString()));
+        }
       } else if (state.view === "eco") {
         const p = new URLSearchParams(params);
         applyTableParams(p, "eco");
@@ -3575,7 +3970,7 @@
       amount: Number($("b-amount").value),
       currency: ($("b-currency").value || "USD").trim().toUpperCase(),
       period: $("b-period").value,
-      warnRatio: Number($("b-warn").value)
+      warnRatio: Number($("b-warn").value) / 100
     };
     try {
       await fetchJSON("/api/v1/budgets", {
@@ -3585,7 +3980,7 @@
       });
       event.target.reset();
       $("b-currency").value = "USD";
-      $("b-warn").value = "0.8";
+      $("b-warn").value = "80";
       syncScopeField();
       await loadBudgets();
       hideError();
@@ -3628,6 +4023,143 @@
     document.querySelectorAll("[data-" + kind + "-panel]").forEach(function (panel) {
       const value = asset ? panel.dataset.assetPanel : panel.dataset.configPanel;
       panel.hidden = value !== active;
+    });
+  }
+
+  function syncOverviewTabs() {
+    document.querySelectorAll("[data-overview-tab]").forEach(function (button) {
+      const on = button.dataset.overviewTab === state.overviewTab;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    document.querySelectorAll("[data-overview-panel]").forEach(function (panel) {
+      panel.hidden = panel.dataset.overviewPanel !== state.overviewTab;
+    });
+    if (state.overviewTab === "chart") drawChart(lastChartRows);
+    if (state.overviewTab === "bubbles") redrawBubbles();
+  }
+
+  function setOverviewTab(tab) {
+    state.overviewTab = tab;
+    syncOverviewTabs();
+  }
+
+  function bindOverviewTabs() {
+    document.querySelectorAll("[data-overview-tab]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        setOverviewTab(button.dataset.overviewTab);
+      });
+    });
+    syncOverviewTabs();
+  }
+
+  function syncSavingsTabs() {
+    document.querySelectorAll("[data-savings-tab]").forEach(function (button) {
+      const on = button.dataset.savingsTab === state.savingsTab;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    document.querySelectorAll("[data-savings-panel]").forEach(function (panel) {
+      panel.hidden = panel.dataset.savingsPanel !== state.savingsTab;
+    });
+  }
+
+  function setSavingsTab(tab) {
+    state.savingsTab = tab;
+    syncSavingsTabs();
+    refresh();
+  }
+
+  function bindSavingsTabs() {
+    document.querySelectorAll("[data-savings-tab]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        setSavingsTab(button.dataset.savingsTab);
+      });
+    });
+    syncSavingsTabs();
+  }
+
+  function syncWasteTabs() {
+    document.querySelectorAll("[data-waste-tab]").forEach(function (button) {
+      const on = button.dataset.wasteTab === state.wasteTab;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    document.querySelectorAll("[data-waste-panel]").forEach(function (panel) {
+      panel.hidden = panel.dataset.wastePanel !== state.wasteTab;
+    });
+    if (state.efficiencyTab === "workload" && state.wasteTab === "glance") redrawBubbles();
+  }
+
+  function setWasteTab(tab) {
+    state.wasteTab = tab;
+    syncWasteTabs();
+  }
+
+  function bindWasteTabs() {
+    document.querySelectorAll("[data-waste-tab]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        setWasteTab(button.dataset.wasteTab);
+      });
+    });
+    syncWasteTabs();
+  }
+
+  function syncEfficiencyTabs() {
+    document.querySelectorAll("[data-efficiency-tab]").forEach(function (button) {
+      const on = button.dataset.efficiencyTab === state.efficiencyTab;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    document.querySelectorAll("[data-efficiency-panel]").forEach(function (panel) {
+      panel.hidden = panel.dataset.efficiencyPanel !== state.efficiencyTab;
+    });
+    syncWasteTabs();
+  }
+
+  function setEfficiencyTab(tab) {
+    state.efficiencyTab = tab;
+    syncEfficiencyTabs();
+  }
+
+  function bindEfficiencyTabs() {
+    document.querySelectorAll("[data-efficiency-tab]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        setEfficiencyTab(button.dataset.efficiencyTab);
+      });
+    });
+    syncEfficiencyTabs();
+  }
+
+  let pvWasteSearchTimer = null;
+
+  function bindPvWasteSearch() {
+    const input = $("eff-pv-waste-search");
+    if (!input) return;
+    input.value = state.pvWasteQuery;
+    function apply() {
+      const next = input.value.trim();
+      if (next === state.pvWasteQuery) return;
+      state.pvWasteQuery = next;
+      TABLES.effPvs.offset = 0;
+      refresh();
+    }
+    input.addEventListener("input", function () {
+      clearTimeout(pvWasteSearchTimer);
+      pvWasteSearchTimer = setTimeout(apply, 250);
+    });
+    input.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        clearTimeout(pvWasteSearchTimer);
+        apply();
+      } else if (event.key === "Escape") {
+        input.value = "";
+        state.pvWasteQuery = "";
+        TABLES.effPvs.offset = 0;
+        clearTimeout(pvWasteSearchTimer);
+        refresh();
+      }
     });
   }
 
@@ -3764,6 +4296,7 @@
       setAdminStatus("No unsaved changes", false);
     }
     renderAdminOverview();
+    renderScheduleRuntime();
   }
 
   function renderAdminOverview() {
@@ -3886,6 +4419,20 @@
     $("argo-reset").addEventListener("click", resetArgoSettings);
   }
 
+  function openArgoSettings() {
+    closeAction();
+    state.configTab = "argocd";
+    switchView("config");
+    if (!state.adminDirty) loadAdmin().catch(showError);
+    const target = $("argo-url");
+    if (target) {
+      setTimeout(function () {
+        target.focus();
+        target.scrollIntoView({ block: "center" });
+      }, 0);
+    }
+  }
+
   function switchView(view) {
     state.view = view;
     document.querySelectorAll(".rail-item[data-view]").forEach(function (button) {
@@ -3898,7 +4445,9 @@
     });
     if (view === "assets") syncSubnav("asset");
     if (view === "config") syncSubnav("config");
-    if (view === "overview") drawChart(lastChartRows);
+    if (view === "overview") syncOverviewTabs();
+    if (view === "efficiency") syncEfficiencyTabs();
+    if (view === "savings") syncSavingsTabs();
     if (view === "history") {
       drawHistoryChart();
       drawHistoryDonut();
@@ -4056,7 +4605,7 @@
     $("delivery-links").hidden = !links.length;
     let html = '<div class="action-meta"><span>Resource <strong>' + esc(item.kind || "") + "/" + esc(item.name || "") + '</strong></span><span>Current scale <strong>' + esc(replicaText) + ' replica(s)</strong></span></div>';
     if (containers.length) {
-      html += '<table class="action-table"><thead><tr><th>Container</th><th>CPU req</th><th>RAM req</th><th>CPU limit</th><th>RAM limit</th></tr></thead><tbody>';
+      html += '<table class="action-table"><thead><tr><th>Container</th><th class="num">CPU req</th><th class="num">RAM req</th><th class="num">CPU limit</th><th class="num">RAM limit</th></tr></thead><tbody>';
       containers.forEach(function (container) {
         html += '<tr><td class="mono">' + esc(container.name) + '</td>' +
           '<td class="num">' + esc(formatCores(container.cpuRequest)) + '</td>' +
@@ -4082,9 +4631,28 @@
     return hours[state.window] || 0;
   }
 
+  function formatHourSpan(hours) {
+    const value = Number(hours || 0);
+    if (value >= 48) return (value / 24).toFixed(value % 24 === 0 ? 0 : 1) + "d";
+    if (value >= 1) return value.toFixed(value < 10 ? 1 : 0) + "h";
+    return (value * 60).toFixed(0) + "m";
+  }
+
+  function coverageText(data, fallbackHours) {
+    const windowHours = Number((data && data.windowHours) || fallbackHours || 0);
+    const covered = Number((data && data.coverageHours) || windowHours || 0);
+    if (windowHours <= 0 || covered >= windowHours * 0.98) return "";
+    return formatHourSpan(covered) + " of " + formatHourSpan(windowHours) + " data";
+  }
+
+  function fallbackCluster() {
+    if (state.cluster) return state.cluster;
+    return state.clusters.length === 1 ? state.clusters[0] : "";
+  }
+
   function actionTargetFromRow(row) {
     if (!row || !row.groups || !row.groups.workload) return null;
-    const hours = windowHours();
+    const hours = Number(row.coverageHours || windowHours() || 0);
     let cpu = Number(row.targetCpuCores || 0);
     let ram = Number(row.targetRamBytes || 0);
     if (!cpu && hours > 0) cpu = Number(row.cpuUsageHours || 0) / hours * 1.2;
@@ -4125,6 +4693,7 @@
       showError(new Error("Group the table by cluster and workload to see its history."));
       return;
     }
+    if (!target.cluster) target.cluster = fallbackCluster();
     const managed = deliveryItemsForSource(source, index);
     const item = managed.find(function (entry) { return entry.provider === "argocd"; }) || managed[0];
     if (item) {
@@ -4213,6 +4782,7 @@
       showError(new Error("Group the table by cluster and workload to use actions."));
       return;
     }
+    if (!target.cluster) target.cluster = fallbackCluster();
     const managed = deliveryItemsForSource(source, index);
     const item = managed.find(function (entry) { return entry.provider === "argocd"; }) || managed[0];
     if (item) {
@@ -4225,21 +4795,36 @@
       showError(new Error("Select or group by a cluster to use actions."));
       return;
     }
+    openActionForTarget(target);
+  }
+
+  function openActionForTarget(target, options) {
+    options = options || {};
+    if (!target.cluster) target.cluster = fallbackCluster();
+    if (!target.cluster) {
+      showError(new Error("Select or group by a cluster to use actions."));
+      return;
+    }
     actionRequest += 1;
     const request = actionRequest;
     actionState = target;
+    actionPreviewData = null;
+    prepareActionKRR();
     $("action-modal").hidden = false;
     document.body.classList.add("action-open");
     $("action-title").textContent = target.workload;
     $("action-sub").textContent = [target.cluster, target.namespace, target.kind].filter(Boolean).join(" · ");
     $("action-status").className = "action-status";
     $("action-status").textContent = "Resolving workload…";
+    $("action-configure-row").hidden = true;
     $("action-links").hidden = true;
     $("action-links").innerHTML = "";
     $("action-warning").hidden = true;
     $("action-warning").textContent = "";
-    $("action-schedule").hidden = true;
-    $("action-schedule").textContent = "";
+    closeScheduleEditor(true);
+    renderActionSchedule(scheduleForTarget(target));
+    if (options.editSchedule) openScheduleEditor(scheduleForTarget(target));
+    loadSchedules().catch(function () {});
     $("action-current").hidden = true;
     $("action-current").innerHTML = "";
     $("action-scale-section").hidden = true;
@@ -4248,6 +4833,7 @@
     $("action-result").textContent = "";
     $("action-cpu").value = target.cpu > 0 ? target.cpu.toFixed(3) : "";
     $("action-ram").value = target.ram > 0 ? Math.max(1, Math.round(target.ram / (1024 * 1024))) : "";
+    updateActionGains();
     setActionBusy(true);
     const params = new URLSearchParams({
       cluster: target.cluster,
@@ -4272,7 +4858,11 @@
 
   function closeAction() {
     actionRequest += 1;
+    actionKRRRequest += 1;
+    closeScheduleEditor(true);
     actionState = null;
+    actionPreviewData = null;
+    actionKRR = null;
     $("action-modal").hidden = true;
     if ($("delivery-modal").hidden && $("history-modal").hidden && $("krr-modal").hidden) document.body.classList.remove("action-open");
   }
@@ -4301,13 +4891,129 @@
     return Number(value || 0) > 0 ? formatter(Number(value)) : "—";
   }
 
+  function actionEconomicsInfo() {
+    return actionPreviewData && actionPreviewData.economics ? actionPreviewData.economics : null;
+  }
+
+  function currentActionRequests() {
+    const current = actionPreviewData && actionPreviewData.current;
+    if (!current) return null;
+    const containers = current.containers || [];
+    let cpu = 0, ram = 0;
+    containers.forEach(function (container) {
+      cpu += Number(container.cpuRequest || 0);
+      ram += Number(container.ramRequestBytes || 0);
+    });
+    return { cpu: cpu, ram: ram, replicas: Number(current.replicas || 0), containers: containers.length };
+  }
+
+  function actionMonthlyCost(cpu, ram, econ) {
+    if (!econ) return 0;
+    return (Number(cpu || 0) * Number(econ.cpuPricePerCoreHour || 0) + Number(ram || 0) * Number(econ.ramPricePerByteHour || 0)) * Number(econ.monthlyHours || 0);
+  }
+
+  function setGainAmount(id, amount, econ) {
+    const box = $(id);
+    if (!box) return;
+    box.hidden = false;
+    const value = Math.round(Number(amount || 0) * 100) / 100;
+    if (Math.abs(value) < 0.01) {
+      box.textContent = "No estimated monthly cost change.";
+      box.className = "action-gain";
+    } else if (value > 0) {
+      box.textContent = "Potential gain " + money(value, false, econ.currency) + "/mo.";
+      box.className = "action-gain";
+    } else {
+      box.textContent = "Potential extra cost " + money(-value, false, econ.currency) + "/mo.";
+      box.className = "action-gain negative";
+    }
+    box.title = "Monthly estimate from last 30d prices: CPU " + moneyFine(econ.cpuPricePerCoreHour, econ.currency) + "/core-h · RAM " + moneyFine(Number(econ.ramPricePerByteHour || 0) * Math.pow(1024, 3), econ.currency) + "/GiB-h";
+  }
+
+  function setGainUnavailable(id, message) {
+    const box = $(id);
+    if (!box) return;
+    box.hidden = false;
+    box.textContent = message || "Potential gain unavailable (no current requests or pricing).";
+    box.className = "action-gain dim";
+    box.title = "";
+  }
+
+  function updateScheduleGain() {
+    const econ = actionEconomicsInfo();
+    const req = currentActionRequests();
+    if (!econ || !req || !req.containers) {
+      setGainUnavailable("schedule-gain");
+      return;
+    }
+    if (!$("schedule-enabled").checked) {
+      const box = $("schedule-gain");
+      box.textContent = "Schedule disabled: no monthly cost change.";
+      box.className = "action-gain";
+      box.title = "";
+      return;
+    }
+    const days = selectedDays("schedule-days");
+    if (!days.length) {
+      setGainUnavailable("schedule-gain", "Select at least one active day to estimate the gain.");
+      return;
+    }
+    const activeReplicas = Number($("schedule-replicas").value || 1);
+    const weeklyHours = weeklyScheduleHours(days, $("schedule-start").value || "09:00", $("schedule-end").value || "18:00");
+    const monthlyHours = Number(econ.monthlyHours || 730);
+    const activeMonthlyHours = weeklyHours * 52 / 12;
+    const perReplicaMonthly = actionMonthlyCost(req.cpu, req.ram, econ);
+    const baselineMonthly = perReplicaMonthly * activeReplicas;
+    let scheduledMonthly = baselineMonthly;
+    if ($("schedule-scale-zero").checked) {
+      scheduledMonthly = perReplicaMonthly * activeReplicas * (monthlyHours > 0 ? activeMonthlyHours / monthlyHours : 0);
+    }
+    setGainAmount("schedule-gain", baselineMonthly - scheduledMonthly, econ);
+    const box = $("schedule-gain");
+    box.title = "Baseline: " + activeReplicas + " replica(s) always on. Scheduled: " + activeReplicas + " replica(s) for " + activeMonthlyHours.toFixed(1) + "h/month." + (box.title ? " " + box.title : "");
+  }
+
+  function updateActionGains() {
+    const econ = actionEconomicsInfo();
+    const req = currentActionRequests();
+    if (!econ || !req || !req.containers) {
+      setGainUnavailable("action-rightsize-gain");
+      setGainUnavailable("action-scale-gain");
+      updateScheduleGain();
+      return;
+    }
+    const cpu = Number($("action-cpu").value || 0);
+    const ramMiB = Number($("action-ram").value || 0);
+    if (!(cpu > 0) || !(ramMiB > 0)) {
+      setGainUnavailable("action-rightsize-gain", "Enter positive CPU and RAM targets to estimate the gain.");
+    } else {
+      const currentMonthly = actionMonthlyCost(req.cpu * req.replicas, req.ram * req.replicas, econ);
+      const targetMonthly = actionMonthlyCost(cpu * req.replicas, ramMiB * 1024 * 1024 * req.replicas, econ);
+      setGainAmount("action-rightsize-gain", currentMonthly - targetMonthly, econ);
+    }
+    if (req.replicas <= 0) {
+      const box = $("action-scale-gain");
+      box.textContent = "Workload is already at 0 replicas.";
+      box.className = "action-gain";
+      box.title = "";
+    } else {
+      setGainAmount("action-scale-gain", actionMonthlyCost(req.cpu * req.replicas, req.ram * req.replicas, econ), econ);
+    }
+    updateScheduleGain();
+  }
+
   function renderActionPreview(preview) {
+    actionPreviewData = preview || null;
     if (!preview || !preview.available) {
       const reason = (preview && preview.reason) || "No delivery provider is configured.";
       setActionStatus("This workload cannot be changed by a delivery provider.", true);
-      setActionResult(false, reason);
+      setActionResult(false, reason + " Configure a provider to enable actions here.");
+      $("action-configure-row").hidden = false;
+      renderActionSchedule(scheduleForTarget(actionState));
+      updateActionGains();
       return;
     }
+    $("action-configure-row").hidden = true;
     const provider = preview.providerLabel || preview.provider || "delivery provider";
     const argo = preview.argo || {};
     const resource = preview.resource || {};
@@ -4328,24 +5034,14 @@
       $("action-warning").textContent = preview.warning;
     }
 
-    const schedule = preview.schedule;
-    if (schedule) {
-      let text = "Schedule " + (schedule.name || schedule.workload) + ": ";
-      if (!schedule.enabled) text += "disabled";
-      else if (schedule.active) text += "active now, keeping " + schedule.replicas + " replica(s)";
-      else if (schedule.scaleToZero) text += "outside hours, scaled to 0";
-      else text += "outside hours, keeping " + schedule.replicas + " replica(s)";
-      if (schedule.nextChange) text += " · next change " + formatScheduleWhen(schedule.nextChange);
-      $("action-schedule").hidden = false;
-      $("action-schedule").textContent = text;
-    }
+    renderActionSchedule(preview.schedule || scheduleForTarget(actionState));
 
     const replicaText = current.replicas == null ? "—" : String(current.replicas);
     let html = '<div class="action-meta"><span>Resource <strong>' + esc(resource.kind || "") + "/" + esc(resource.name || "") + '</strong></span><span>Replicas <strong>' + esc(replicaText) + '</strong></span>';
     if (preview.pods) html += '<span>Pods ' + podStatusBadgeHTML(preview.pods) + '</span>';
     html += '</div>';
     if (containers.length) {
-      html += '<table class="action-table"><thead><tr><th>Container</th><th>CPU req</th><th>RAM req</th><th>CPU limit</th><th>RAM limit</th></tr></thead><tbody>';
+      html += '<table class="action-table"><thead><tr><th>Container</th><th class="num">CPU req</th><th class="num">RAM req</th><th class="num">CPU limit</th><th class="num">RAM limit</th></tr></thead><tbody>';
       containers.forEach(function (container) {
         html += '<tr><td class="mono">' + esc(container.name) + '</td>' +
           '<td class="num">' + esc(formatCores(container.cpuRequest)) + '</td>' +
@@ -4381,6 +5077,7 @@
         $("action-ram").value = ram > 0 ? Math.max(1, Math.round(ram / (1024 * 1024))) : "";
       }
     }
+    updateActionGains();
   }
 
   function applyScale() {
@@ -4444,6 +5141,118 @@
     });
   }
 
+  function prepareActionKRR() {
+    actionKRRRequest += 1;
+    actionKRR = null;
+    const section = $("action-krr-section");
+    if (section) section.hidden = false;
+    const result = $("action-krr-result");
+    if (result) {
+      result.hidden = true;
+      result.innerHTML = "";
+    }
+    const button = $("action-krr-load");
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Load KRR target";
+    }
+  }
+
+  async function loadActionKRR() {
+    if (!actionState) return;
+    const target = {
+      cluster: actionState.cluster,
+      namespace: actionState.namespace,
+      workload: actionState.workload,
+      kind: actionState.kind
+    };
+    const request = ++actionKRRRequest;
+    const button = $("action-krr-load");
+    const result = $("action-krr-result");
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Loading…";
+    }
+    if (result) {
+      result.hidden = true;
+      result.innerHTML = "";
+    }
+    const params = new URLSearchParams({
+      window: $("krr-window") ? $("krr-window").value : "7d",
+      cpu_percentile: $("krr-percentile") ? $("krr-percentile").value : "95",
+      memory_buffer: $("krr-memory") ? $("krr-memory").value : "15",
+      points_required: $("krr-points") ? $("krr-points").value : "100",
+      cluster: target.cluster,
+      namespace: target.namespace,
+      workload: target.workload,
+      kind: target.kind || ""
+    });
+    try {
+      const data = await fetchJSON("/api/v1/recommendations/krr?" + params.toString());
+      if (request !== actionKRRRequest) return;
+      const rows = data.recommendations || [];
+      const row = rows.find(function (entry) {
+        return entry.namespace === target.namespace && entry.workload === target.workload;
+      }) || rows[0];
+      if (!row) {
+        if (result) {
+          result.hidden = false;
+          result.innerHTML = '<span class="action-krr-note">No KRR recommendation for this workload in the selected history.</span>';
+        }
+        return;
+      }
+      actionKRR = row;
+      renderActionKRR(row);
+    } catch (err) {
+      if (request !== actionKRRRequest) return;
+      if (result) {
+        result.hidden = false;
+        result.innerHTML = '<span class="action-krr-note">' + esc(err.message || String(err)) + '</span>';
+      }
+    } finally {
+      if (request === actionKRRRequest && button) {
+        button.disabled = false;
+        button.textContent = "Reload KRR target";
+      }
+    }
+  }
+
+  function renderActionKRR(row) {
+    const result = $("action-krr-result");
+    if (!result) return;
+    const cpu = row.krrCpuAvailable ? formatCores(row.krrCpuCores) : "—";
+    let ram = row.krrRamAvailable ? esc(formatBytes(row.krrRamBytes)) : "—";
+    if (row.krrOomKilled) {
+      ram += ' <span class="krr-oom" title="OOMKilled detected; RAM target includes a VPA-style bump">OOM</span>';
+    }
+    const canUse = row.krrCpuAvailable || row.krrRamAvailable;
+    const oomNote = row.krrOomKilled
+      ? '<span class="action-krr-note">OOMKilled detected: KRR RAM uses max(request or peak + 100Mi, usage × 1.2).</span>'
+      : "";
+    result.hidden = false;
+    result.innerHTML =
+      '<span>KRR CPU <strong>' + esc(cpu) + '</strong></span>' +
+      '<span>KRR RAM <strong>' + ram + '</strong></span>' +
+      '<span>Match <strong>' + esc(krrMatchLabel(row.match || "missing")) + '</strong></span>' +
+      oomNote +
+      '<span class="action-krr-actions"><button class="ghost mini" id="action-krr-use" type="button"' +
+      (canUse ? "" : " disabled") + '>Use KRR targets</button>' +
+      '<span class="action-krr-note">Only fills the fields; Apply requests is still required.</span></span>';
+    const use = $("action-krr-use");
+    if (use) use.addEventListener("click", useActionKRR);
+  }
+
+  function useActionKRR() {
+    if (!actionKRR) return;
+    if (actionKRR.krrCpuAvailable) {
+      $("action-cpu").value = Number(actionKRR.krrCpuCores || 0).toFixed(3);
+    }
+    if (actionKRR.krrRamAvailable) {
+      $("action-ram").value = Math.max(1, Math.round(Number(actionKRR.krrRamBytes || 0) / (1024 * 1024)));
+    }
+    setActionStatus("KRR targets loaded. Review and click Apply requests to submit.", false);
+  }
+
   function bindActions() {
     $("action-close").addEventListener("click", closeAction);
     document.querySelectorAll("[data-action-close]").forEach(function (element) {
@@ -4466,8 +5275,15 @@
     });
     const krrRun = $("krr-run");
     if (krrRun) krrRun.addEventListener("click", runKRR);
+    $("action-configure").addEventListener("click", openArgoSettings);
     $("action-scale").addEventListener("click", applyScale);
     $("action-rightsize").addEventListener("click", applyRightsize);
+    const actionCPU = $("action-cpu");
+    if (actionCPU) actionCPU.addEventListener("input", updateActionGains);
+    const actionRAM = $("action-ram");
+    if (actionRAM) actionRAM.addEventListener("input", updateActionGains);
+    const actionKRRLoad = $("action-krr-load");
+    if (actionKRRLoad) actionKRRLoad.addEventListener("click", loadActionKRR);
     const auditRefresh = $("audit-refresh");
     if (auditRefresh) auditRefresh.addEventListener("click", function () { loadAudit().catch(showError); });
     document.addEventListener("keydown", function (event) {
@@ -4696,6 +5512,11 @@
     bindLabelConfig();
     bindActions();
     bindSubnav();
+    bindOverviewTabs();
+    bindEfficiencyTabs();
+    bindWasteTabs();
+    bindSavingsTabs();
+    bindPvWasteSearch();
     bindAdmin();
     renderFilterChips();
     syncSmartValue();

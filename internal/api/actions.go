@@ -47,6 +47,13 @@ type actionCurrent struct {
 	Containers []actionContainer `json:"containers"`
 }
 
+type actionEconomics struct {
+	Currency            string  `json:"currency"`
+	MonthlyHours        float64 `json:"monthlyHours"`
+	CPUPricePerCoreHour float64 `json:"cpuPricePerCoreHour"`
+	RAMPricePerByteHour float64 `json:"ramPricePerByteHour"`
+}
+
 type actionPreviewResponse struct {
 	Available     bool                 `json:"available"`
 	Reason        string               `json:"reason,omitempty"`
@@ -58,6 +65,7 @@ type actionPreviewResponse struct {
 	Pods          *delivery.PodSummary `json:"pods,omitempty"`
 	Warning       string               `json:"warning,omitempty"`
 	Schedule      *scheduleView        `json:"schedule,omitempty"`
+	Economics     *actionEconomics     `json:"economics,omitempty"`
 }
 
 type scaleRequest struct {
@@ -81,6 +89,26 @@ type actionApplied struct {
 	Name            string  `json:"name"`
 	CPURequest      float64 `json:"cpuRequest"`
 	RAMRequestBytes float64 `json:"ramRequestBytes"`
+}
+
+type actionRightsizeSnapshot struct {
+	Replicas   int32           `json:"replicas"`
+	Containers []actionApplied `json:"containers"`
+}
+
+type actionScaleSnapshot struct {
+	Replicas        int32   `json:"replicas"`
+	CPURequest      float64 `json:"cpuRequest"`
+	RAMRequestBytes float64 `json:"ramRequestBytes"`
+}
+
+func scaleAuditSnapshot(current *delivery.Current, replicas int32) actionScaleSnapshot {
+	cpu, ram := current.RequestTotals()
+	return actionScaleSnapshot{
+		Replicas:        replicas,
+		CPURequest:      cpu * float64(replicas),
+		RAMRequestBytes: ram * float64(replicas),
+	}
 }
 
 type actionAppliedResponse struct {
@@ -125,6 +153,7 @@ func (s *Server) actionPreview(ctx context.Context, cluster, namespace, workload
 		Current:       actionCurrentFromDelivery(item.Current),
 		Pods:          item.Pods,
 		Warning:       item.Warning,
+		Economics:     s.actionEconomics(ctx, item.Cluster),
 	}
 	if schedules, err := s.store.GetWorkloadSchedules(ctx); err == nil {
 		if schedule, ok := matchSchedule(schedules, cluster, namespace, workload, item.Kind); ok {
@@ -167,13 +196,15 @@ func (s *Server) handleActionScale(w http.ResponseWriter, r *http.Request) {
 	if item.Current != nil && item.Current.Replicas != nil {
 		previous = *item.Current.Replicas
 	}
+	beforeScale := scaleAuditSnapshot(item.Current, previous)
+	afterScale := scaleAuditSnapshot(item.Current, *req.Replicas)
 	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"replicas": *req.Replicas}})
 	if err := s.delivery.Patch(r.Context(), item, "merge", string(patch)); err != nil {
-		s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "scale", "error", err.Error(), map[string]any{"replicas": previous}, map[string]any{"replicas": *req.Replicas}))
+		s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "scale", "error", err.Error(), beforeScale, afterScale))
 		writeError(w, http.StatusBadGateway, item.ProviderLabel+" scale failed", err)
 		return
 	}
-	s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "scale", "success", fmt.Sprintf("scaled to %d replica(s)", *req.Replicas), map[string]any{"replicas": previous}, map[string]any{"replicas": *req.Replicas}))
+	s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "scale", "success", fmt.Sprintf("scaled to %d replica(s)", *req.Replicas), beforeScale, afterScale))
 	s.logger.Info("workload scaled",
 		"provider", item.Provider, "cluster", req.Cluster, "namespace", req.Namespace, "workload", req.Workload,
 		"application", item.Application, "previous", previous, "replicas", *req.Replicas)
@@ -221,6 +252,12 @@ func (s *Server) handleActionRightsize(w http.ResponseWriter, r *http.Request) {
 			RAMRequestBytes: container.RAMRequestBytes,
 		})
 	}
+	replicas := item.Current.ReplicaCount()
+	if replicas <= 0 {
+		replicas = 1
+	}
+	beforeSnapshot := actionRightsizeSnapshot{Replicas: replicas, Containers: before}
+	afterSnapshot := actionRightsizeSnapshot{Replicas: replicas, Containers: applied}
 	result, resizeErr := s.delivery.Resize(r.Context(), item, targets)
 	if errors.Is(resizeErr, delivery.ErrResizeUnsupported) {
 		if item.Kind == "Pod" {
@@ -233,12 +270,12 @@ func (s *Server) handleActionRightsize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.delivery.Patch(r.Context(), item, "json", patch); err != nil {
-			s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", "error", err.Error(), before, applied))
+			s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", "error", err.Error(), beforeSnapshot, afterSnapshot))
 			writeError(w, http.StatusBadGateway, item.ProviderLabel+" rightsize failed", err)
 			return
 		}
 		message := fmt.Sprintf("updated resource requests for %s/%s; the workload template changed, so the provider may roll out pods", req.Namespace, req.Workload)
-		s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", "success", message, before, applied))
+		s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", "success", message, beforeSnapshot, afterSnapshot))
 		s.logger.Info("workload rightsized via template patch",
 			"provider", item.Provider, "cluster", req.Cluster, "namespace", req.Namespace, "workload", req.Workload,
 			"application", item.Application, "cpu_cores", req.CPUCores, "ram_bytes", req.RAMBytes)
@@ -249,7 +286,7 @@ func (s *Server) handleActionRightsize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if resizeErr != nil && result.Resized == 0 {
-		s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", "error", resizeErr.Error(), before, applied))
+		s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", "error", resizeErr.Error(), beforeSnapshot, afterSnapshot))
 		writeError(w, http.StatusBadGateway, item.ProviderLabel+" rightsize failed", resizeErr)
 		return
 	}
@@ -262,7 +299,7 @@ func (s *Server) handleActionRightsize(w http.ResponseWriter, r *http.Request) {
 		message += "; " + resizeErr.Error()
 		status = "warning"
 	}
-	s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", status, message, before, applied))
+	s.recordActionAudit(r.Context(), actionAuditFromRequest(r, item, "rightsize", status, message, beforeSnapshot, afterSnapshot))
 	s.logger.Info("workload rightsized in place",
 		"provider", item.Provider, "cluster", req.Cluster, "namespace", req.Namespace, "workload", req.Workload,
 		"application", item.Application, "cpu_cores", req.CPUCores, "ram_bytes", req.RAMBytes,

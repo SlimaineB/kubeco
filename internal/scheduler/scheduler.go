@@ -112,6 +112,16 @@ func (s *Scheduler) apply(ctx context.Context, schedule model.WorkloadSchedule, 
 	return nil
 }
 
+func scaleAuditSnapshot(current *delivery.Current, replicas int32) string {
+	cpu, ram := current.RequestTotals()
+	data, _ := json.Marshal(map[string]any{
+		"replicas":        replicas,
+		"cpuRequest":      cpu * float64(replicas),
+		"ramRequestBytes": ram * float64(replicas),
+	})
+	return string(data)
+}
+
 func (s *Scheduler) recordAudit(ctx context.Context, schedule model.WorkloadSchedule, item *delivery.Workload, status, message string, before, after int32) {
 	audit := model.ActionAudit{
 		ID:        uuid.NewString(),
@@ -125,8 +135,8 @@ func (s *Scheduler) recordAudit(ctx context.Context, schedule model.WorkloadSche
 		Workload:  item.Name,
 		Status:    status,
 		Message:   message,
-		Before:    fmt.Sprintf(`{"replicas":%d}`, before),
-		After:     fmt.Sprintf(`{"replicas":%d}`, after),
+		Before:    scaleAuditSnapshot(item.Current, before),
+		After:     scaleAuditSnapshot(item.Current, after),
 	}
 	if err := s.store.InsertActionAudit(ctx, audit); err != nil {
 		s.logger.Warn("workload schedule audit failed", "schedule", schedule.ID, "err", err)

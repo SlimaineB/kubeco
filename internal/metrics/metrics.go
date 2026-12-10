@@ -36,4 +36,17 @@ var (
 		Name:      "http_requests_total",
 		Help:      "HTTP requests served by the API.",
 	}, []string{"method", "route", "status"})
+
+	PrometheusProxyRequests = promauto.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "kubeco",
+		Name:      "prometheus_proxy_requests_total",
+		Help:      "HTTP requests served by the Prometheus proxy.",
+	}, []string{"route", "method", "status"})
+
+	PrometheusProxyDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Namespace: "kubeco",
+		Name:      "prometheus_proxy_duration_seconds",
+		Help:      "Latency of Prometheus proxy requests.",
+		Buckets:   prometheus.DefBuckets,
+	}, []string{"route"})
 )

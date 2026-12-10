@@ -320,6 +320,25 @@ ServiceMonitor so Prometheus scrapes OpenCost's `/metrics`. Without
 kubectl apply -f deploy/k8s/real/opencost-servicemonitor.yaml
 ```
 
+### Mimir / missing metric aliases
+
+If the managed Prometheus or Mimir tenant omits metrics OpenCost needs, run the
+optional stateless gateway and point OpenCost at it. It rewrites metric names in
+PromQL, injects the tenant header and Basic Auth, then forwards to the real
+upstream:
+
+```bash
+kubectl apply -f deploy/k8s/prometheus-proxy.yaml
+# edit the ConfigMap routes first: upstream_url, X-Scope-OrgID, aliases
+```
+
+Then set the OpenCost Prometheus endpoint to
+`http://prometheus-proxy.kubeco.svc.cluster.local:80/prometheus` (adjust the
+route `path_prefix`) and re-run the Helm upgrade. The gateway has no state and
+can be scaled independently; its HPA needs `metrics-server`. See the main
+[`README.md`](../../../README.md#prometheusmimir-gateway) for the config schema
+and alias semantics.
+
 ### Pricing provider
 
 OpenCost is the source of truth for prices; kubeco stores and displays the costs

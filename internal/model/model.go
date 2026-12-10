@@ -110,6 +110,7 @@ type CostBucket struct {
 	CPUEfficiency       float64           `json:"cpuEfficiency"`
 	RAMEfficiency       float64           `json:"ramEfficiency"`
 	TotalEfficiency     float64           `json:"totalEfficiency"`
+	CoverageHours       float64           `json:"coverageHours"`
 }
 
 func (b CostBucket) Add(o CostBucket) CostBucket {
@@ -129,6 +130,7 @@ func (b CostBucket) Add(o CostBucket) CostBucket {
 	b.CPUUsageHours += o.CPUUsageHours
 	b.RAMRequestByteHours += o.RAMRequestByteHours
 	b.RAMUsageByteHours += o.RAMUsageByteHours
+	b.CoverageHours += o.CoverageHours
 	return b
 }
 

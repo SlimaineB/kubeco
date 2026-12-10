@@ -63,6 +63,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/assets/nodes", s.handleNodes)
 	s.mux.HandleFunc("GET /api/v1/assets/pvs", s.handlePVs)
 	s.mux.HandleFunc("GET /api/v1/savings", s.handleSavings)
+	s.mux.HandleFunc("GET /api/v1/savings/realized", s.handleRealizedSavings)
 	s.mux.HandleFunc("GET /api/v1/recommendations/krr", s.handleKRR)
 	s.mux.HandleFunc("GET /api/v1/delivery/workloads", s.handleDeliveryWorkloads)
 	s.mux.HandleFunc("GET /api/v1/actions/preview", s.handleActionPreview)

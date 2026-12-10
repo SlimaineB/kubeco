@@ -29,13 +29,14 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 func (d Duration) Std() time.Duration { return time.Duration(d) }
 
 type Config struct {
-	LogLevel   string           `yaml:"log_level"`
-	Server     ServerConfig     `yaml:"server"`
-	ClickHouse ClickHouseConfig `yaml:"clickhouse"`
-	Collector  CollectorConfig  `yaml:"collector"`
-	Alerts     AlertsConfig     `yaml:"alerts"`
-	ArgoCD     ArgoCDConfig     `yaml:"argocd"`
-	Direct     DirectConfig     `yaml:"direct"`
+	LogLevel        string                `yaml:"log_level"`
+	Server          ServerConfig          `yaml:"server"`
+	ClickHouse      ClickHouseConfig      `yaml:"clickhouse"`
+	Collector       CollectorConfig       `yaml:"collector"`
+	Alerts          AlertsConfig          `yaml:"alerts"`
+	ArgoCD          ArgoCDConfig          `yaml:"argocd"`
+	Direct          DirectConfig          `yaml:"direct"`
+	PrometheusProxy PrometheusProxyConfig `yaml:"prometheus_proxy"`
 }
 
 type ServerConfig struct {
@@ -116,6 +117,34 @@ type DirectConfig struct {
 	InPlaceResize bool   `yaml:"in_place_resize"`
 }
 
+// PrometheusProxyConfig describes the optional stateless Prometheus/Mimir
+// gateway. Routes are matched by longest path prefix so one deployment can
+// serve several tenants, clusters or metric mappings.
+type PrometheusProxyConfig struct {
+	Addr         string                 `yaml:"addr"`
+	ReadTimeout  Duration               `yaml:"read_timeout"`
+	WriteTimeout Duration               `yaml:"write_timeout"`
+	IdleTimeout  Duration               `yaml:"idle_timeout"`
+	MaxBodyBytes int64                  `yaml:"max_body_bytes"`
+	Routes       []PrometheusProxyRoute `yaml:"routes"`
+}
+
+type PrometheusProxyRoute struct {
+	Name          string                   `yaml:"name"`
+	PathPrefix    string                   `yaml:"path_prefix"`
+	UpstreamURL   string                   `yaml:"upstream_url"`
+	Timeout       Duration                 `yaml:"timeout"`
+	Headers       map[string]string        `yaml:"headers"`
+	MetricAliases map[string]string        `yaml:"metric_aliases"`
+	BasicAuth     PrometheusProxyBasicAuth `yaml:"basic_auth"`
+}
+
+type PrometheusProxyBasicAuth struct {
+	Username     string `yaml:"username"`
+	Password     string `yaml:"password"`
+	PasswordFile string `yaml:"password_file"`
+}
+
 func Default() *Config {
 	return &Config{
 		LogLevel: "info",
@@ -152,6 +181,13 @@ func Default() *Config {
 			Timeout:         Duration(10 * time.Second),
 			RefreshInterval: Duration(30 * time.Second),
 			ClusterMap:      map[string]string{},
+		},
+		PrometheusProxy: PrometheusProxyConfig{
+			Addr:         ":8081",
+			ReadTimeout:  Duration(30 * time.Second),
+			WriteTimeout: Duration(60 * time.Second),
+			IdleTimeout:  Duration(60 * time.Second),
+			MaxBodyBytes: 8 << 20,
 		},
 	}
 }
@@ -307,6 +343,64 @@ func (c *Config) Validate() error {
 		cl.PrometheusURL = strings.TrimRight(strings.TrimSpace(cl.PrometheusURL), "/")
 		if cl.Timeout.Std() <= 0 {
 			cl.Timeout = Duration(15 * time.Second)
+		}
+	}
+	return c.normalizePrometheusProxy()
+}
+
+func (c *Config) normalizePrometheusProxy() error {
+	proxy := &c.PrometheusProxy
+	if len(proxy.Routes) == 0 {
+		return nil
+	}
+	if strings.TrimSpace(proxy.Addr) == "" {
+		proxy.Addr = ":8081"
+	}
+	if proxy.ReadTimeout.Std() <= 0 {
+		proxy.ReadTimeout = Duration(30 * time.Second)
+	}
+	if proxy.WriteTimeout.Std() <= 0 {
+		proxy.WriteTimeout = Duration(60 * time.Second)
+	}
+	if proxy.IdleTimeout.Std() <= 0 {
+		proxy.IdleTimeout = Duration(60 * time.Second)
+	}
+	if proxy.MaxBodyBytes <= 0 {
+		proxy.MaxBodyBytes = 8 << 20
+	}
+	prefixes := make(map[string]bool, len(proxy.Routes))
+	for i := range proxy.Routes {
+		route := &proxy.Routes[i]
+		if strings.TrimSpace(route.Name) == "" {
+			route.Name = fmt.Sprintf("route-%d", i+1)
+		}
+		route.PathPrefix = strings.TrimSpace(route.PathPrefix)
+		if route.PathPrefix == "" {
+			route.PathPrefix = "/"
+		}
+		if !strings.HasPrefix(route.PathPrefix, "/") {
+			return fmt.Errorf("prometheus_proxy.routes[%d] (%s): path_prefix must start with /", i, route.Name)
+		}
+		route.PathPrefix = strings.TrimRight(route.PathPrefix, "/")
+		if route.PathPrefix == "" {
+			route.PathPrefix = "/"
+		}
+		if prefixes[route.PathPrefix] {
+			return fmt.Errorf("prometheus_proxy.routes[%d] (%s): duplicate path_prefix %q", i, route.Name, route.PathPrefix)
+		}
+		prefixes[route.PathPrefix] = true
+		route.UpstreamURL = strings.TrimRight(strings.TrimSpace(route.UpstreamURL), "/")
+		if route.UpstreamURL == "" {
+			return fmt.Errorf("prometheus_proxy.routes[%d] (%s): upstream_url is required", i, route.Name)
+		}
+		if route.Timeout.Std() <= 0 {
+			route.Timeout = Duration(30 * time.Second)
+		}
+		if route.Headers == nil {
+			route.Headers = map[string]string{}
+		}
+		if route.MetricAliases == nil {
+			route.MetricAliases = map[string]string{}
 		}
 	}
 	return nil

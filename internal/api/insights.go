@@ -29,30 +29,45 @@ type efficiencyRow struct {
 	CPUEfficiency       float64           `json:"cpuEfficiency"`
 	RAMEfficiency       float64           `json:"ramEfficiency"`
 	TotalEfficiency     float64           `json:"totalEfficiency"`
+	CoverageHours       float64           `json:"coverageHours"`
 }
 
 type efficiencyResponse struct {
-	From            time.Time       `json:"from"`
-	To              time.Time       `json:"to"`
-	Currency        string          `json:"currency"`
-	TotalCost       float64         `json:"totalCost"`
-	TotalWaste      float64         `json:"totalWaste"`
-	IdleCost        float64         `json:"idleCost"`
-	UnallocatedCost float64         `json:"unallocatedCost"`
-	SharedCost      float64         `json:"sharedCost"`
-	ExternalCost    float64         `json:"externalCost"`
-	CPUEfficiency   float64         `json:"cpuEfficiency"`
-	RAMEfficiency   float64         `json:"ramEfficiency"`
-	TotalEfficiency float64         `json:"totalEfficiency"`
-	PVWasteCost     float64         `json:"pvWasteCost"`
-	PVWasteCount    int             `json:"pvWasteCount"`
-	PVWaste         []model.PVWaste `json:"pvWaste"`
-	Rows            []efficiencyRow `json:"rows"`
-	TotalRows       int             `json:"totalRows"`
-	Limit           int             `json:"limit"`
-	Offset          int             `json:"offset"`
-	Sort            string          `json:"sort"`
-	Order           string          `json:"order"`
+	From                 time.Time       `json:"from"`
+	To                   time.Time       `json:"to"`
+	WindowHours          float64         `json:"windowHours"`
+	CoverageHours        float64         `json:"coverageHours"`
+	Currency             string          `json:"currency"`
+	TotalCost            float64         `json:"totalCost"`
+	WorkloadCost         float64         `json:"workloadCost"`
+	TotalSpend           float64         `json:"totalSpend"`
+	TotalWaste           float64         `json:"totalWaste"`
+	WorkloadWaste        float64         `json:"workloadWaste"`
+	NonStorageWaste      float64         `json:"nonStorageWaste"`
+	IdleCost             float64         `json:"idleCost"`
+	UnallocatedCost      float64         `json:"unallocatedCost"`
+	SharedCost           float64         `json:"sharedCost"`
+	ExternalCost         float64         `json:"externalCost"`
+	CPUEfficiency        float64         `json:"cpuEfficiency"`
+	RAMEfficiency        float64         `json:"ramEfficiency"`
+	WorkloadEfficiency   float64         `json:"workloadEfficiency"`
+	OverallEfficiency    float64         `json:"overallEfficiency"`
+	TotalEfficiency      float64         `json:"totalEfficiency"`
+	PVWasteCost          float64         `json:"pvWasteCost"`
+	PVWasteCount         int             `json:"pvWasteCount"`
+	PVWasteCapacityBytes float64         `json:"pvWasteCapacityBytes"`
+	PVWasteMonthlyCost   float64         `json:"pvWasteMonthlyCost"`
+	PVWaste              []model.PVWaste `json:"pvWaste"`
+	PVWasteLimit         int             `json:"pvWasteLimit"`
+	PVWasteOffset        int             `json:"pvWasteOffset"`
+	PVWasteSort          string          `json:"pvWasteSort"`
+	PVWasteOrder         string          `json:"pvWasteOrder"`
+	Rows                 []efficiencyRow `json:"rows"`
+	TotalRows            int             `json:"totalRows"`
+	Limit                int             `json:"limit"`
+	Offset               int             `json:"offset"`
+	Sort                 string          `json:"sort"`
+	Order                string          `json:"order"`
 }
 
 func (s *Server) handleEfficiency(w http.ResponseWriter, r *http.Request) {
@@ -68,6 +83,11 @@ func (s *Server) handleEfficiency(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows = mergeCostRows(rows)
+	windowHours := q.To.Sub(q.From).Hours()
+	if windowHours <= 0 {
+		windowHours = 1
+	}
+	coverageHours := maxCoverageHours(rows, windowHours)
 	idle, err := s.namespaceCost(r, q, "__idle__")
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "idle query failed", err)
@@ -78,40 +98,51 @@ func (s *Server) handleEfficiency(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "unallocated query failed", err)
 		return
 	}
-	pvWaste, err := s.store.QueryPVWaste(r.Context(), q)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "pv waste query failed", err)
-		return
-	}
 	savingsSettings, err := s.store.GetSavingsSettings(r.Context())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "savings settings query failed", err)
 		return
 	}
-	windowHours := q.To.Sub(q.From).Hours()
-	if windowHours <= 0 {
-		windowHours = 1
-	}
 	monthlyHours := savingsSettings.EffectiveMonthlyHours()
-	monthlyFactor := monthlyHours / windowHours
-	var pvWasteCost float64
-	for i := range pvWaste {
-		pvWaste[i].MonthlyCost = pvWasteMonthly(pvWaste[i], monthlyFactor, monthlyHours)
-		pvWasteCost += pvWaste[i].Cost
+	monthlyFactor := monthlyHours / coverageHours
+	pvPage := parsePageValues(r.URL.Query(), "pv", "monthlyCost", "desc", []string{
+		"claimName", "namespace", "pv", "cluster", "storageClass", "capacityBytes", "cost", "monthlyCost",
+	}, 25)
+	pvWaste, err := s.store.QueryPVWaste(r.Context(), q, clickhouse.PVWasteOptions{
+		Query:         r.URL.Query().Get("pvQ"),
+		Limit:         pvPage.Limit,
+		Offset:        pvPage.Offset,
+		Sort:          pvPage.Sort,
+		Order:         pvPage.Order,
+		MonthlyHours:  monthlyHours,
+		MonthlyFactor: monthlyFactor,
+	})
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "pv waste query failed", err)
+		return
 	}
+	pvWasteCost := pvWaste.TotalCost
 
 	resp := efficiencyResponse{
-		From:            q.From,
-		To:              q.To,
-		Currency:        s.cfg.Currency,
-		IdleCost:        idle,
-		UnallocatedCost: unallocated,
-		PVWasteCost:     pvWasteCost,
-		PVWasteCount:    len(pvWaste),
-		PVWaste:         pvWaste,
-		Rows:            make([]efficiencyRow, 0, len(rows)),
+		From:                 q.From,
+		To:                   q.To,
+		WindowHours:          windowHours,
+		CoverageHours:        coverageHours,
+		Currency:             s.cfg.Currency,
+		IdleCost:             idle,
+		UnallocatedCost:      unallocated,
+		PVWasteCost:          pvWasteCost,
+		PVWasteCount:         pvWaste.TotalRows,
+		PVWasteCapacityBytes: pvWaste.TotalCapacityBytes,
+		PVWasteMonthlyCost:   pvWaste.TotalMonthlyCost,
+		PVWaste:              pvWaste.Rows,
+		PVWasteLimit:         pvPage.Limit,
+		PVWasteOffset:        pvPage.Offset,
+		PVWasteSort:          pvPage.Sort,
+		PVWasteOrder:         pvPage.Order,
+		Rows:                 make([]efficiencyRow, 0, len(rows)),
 	}
-	var cpuReq, cpuUse, ramReq, ramUse, cpuCost, ramCost float64
+	var cpuReq, cpuUse, ramReq, ramUse, cpuCost, ramCost, rowWaste float64
 	for _, row := range rows {
 		if isSystemGroup(row.Groups) {
 			continue
@@ -126,11 +157,12 @@ func (s *Server) handleEfficiency(w http.ResponseWriter, r *http.Request) {
 		cpuCost += row.CPUCost
 		ramCost += row.RAMCost
 		waste := wasteFor(row)
-		resp.TotalWaste += waste
-		cpuReqCores := row.CPURequestHours / windowHours
-		cpuUseCores := row.CPUUsageHours / windowHours
-		ramReqBytes := row.RAMRequestByteHours / windowHours
-		ramUseBytes := row.RAMUsageByteHours / windowHours
+		rowWaste += waste
+		rowHours := effectiveHours(row, windowHours)
+		cpuReqCores := row.CPURequestHours / rowHours
+		cpuUseCores := row.CPUUsageHours / rowHours
+		ramReqBytes := row.RAMRequestByteHours / rowHours
+		ramUseBytes := row.RAMUsageByteHours / rowHours
 		headroom := 1 + savingsSettings.TargetHeadroomPercent/100
 		resp.Rows = append(resp.Rows, efficiencyRow{
 			Groups:              row.Groups,
@@ -151,10 +183,26 @@ func (s *Server) handleEfficiency(w http.ResponseWriter, r *http.Request) {
 			CPUEfficiency:       row.CPUEfficiency,
 			RAMEfficiency:       row.RAMEfficiency,
 			TotalEfficiency:     row.TotalEfficiency,
+			CoverageHours:       rowHours,
 		})
 	}
-	resp.CPUEfficiency, resp.RAMEfficiency, resp.TotalEfficiency = model.ComputeEfficiency(cpuUse, cpuReq, ramUse, ramReq, cpuCost, ramCost)
-	resp.TotalWaste += idle + unallocated + pvWasteCost
+	workloadCPU, workloadRAM, workloadEfficiency := model.ComputeEfficiency(cpuUse, cpuReq, ramUse, ramReq, cpuCost, ramCost)
+	resp.WorkloadCost = resp.TotalCost
+	resp.TotalSpend = resp.TotalCost + idle + unallocated
+	resp.CPUEfficiency = workloadCPU
+	resp.RAMEfficiency = workloadRAM
+	resp.WorkloadEfficiency = workloadEfficiency
+	resp.WorkloadWaste = math.Max(0, (1-resp.CPUEfficiency)*cpuCost+(1-resp.RAMEfficiency)*ramCost)
+	resp.NonStorageWaste = resp.WorkloadWaste + idle + unallocated
+	resp.TotalWaste = resp.NonStorageWaste + pvWasteCost
+	resp.TotalEfficiency = resp.WorkloadEfficiency
+	resp.OverallEfficiency = computeOverallEfficiency(resp.TotalSpend, resp.NonStorageWaste)
+	if rowWaste > 0 && resp.WorkloadWaste > 0 && math.Abs(rowWaste-resp.WorkloadWaste) > 0.0000001 {
+		scale := resp.WorkloadWaste / rowWaste
+		for i := range resp.Rows {
+			resp.Rows[i].WasteCost *= scale
+		}
+	}
 	page := parsePage(r, "wasteCost", "desc", []string{
 		"name", "totalCost", "wasteCost", "cpuCost", "ramCost",
 		"cpuEfficiency", "ramEfficiency", "totalEfficiency",
@@ -166,6 +214,33 @@ func (s *Server) handleEfficiency(w http.ResponseWriter, r *http.Request) {
 	resp.Rows = resp.Rows[start:end]
 	resp.Limit, resp.Offset, resp.Sort, resp.Order = page.Limit, page.Offset, page.Sort, page.Order
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func effectiveHours(row model.CostBucket, fallback float64) float64 {
+	hours := row.CoverageHours
+	if hours <= 0 {
+		hours = fallback
+	}
+	if fallback > 0 && hours > fallback {
+		hours = fallback
+	}
+	if hours <= 0 {
+		hours = 1
+	}
+	return hours
+}
+
+func maxCoverageHours(rows []model.CostBucket, fallback float64) float64 {
+	var max float64
+	for _, row := range rows {
+		if hours := effectiveHours(row, fallback); hours > max {
+			max = hours
+		}
+	}
+	if max <= 0 {
+		return fallback
+	}
+	return max
 }
 
 func (s *Server) namespaceCost(r *http.Request, q model.CostQuery, namespace string) (float64, error) {
@@ -338,6 +413,7 @@ type savingsResponse struct {
 	To                    time.Time        `json:"to"`
 	Currency              string           `json:"currency"`
 	WindowHours           float64          `json:"windowHours"`
+	CoverageHours         float64          `json:"coverageHours"`
 	TotalCost             float64          `json:"totalCost"`
 	IdleCost              float64          `json:"idleCost"`
 	IdleMonthlySavings    float64          `json:"idleMonthlySavings"`
@@ -369,18 +445,22 @@ type savingsComputation struct {
 	OpenCostTargetRAM   float64
 	CPUPricePerCoreHour float64
 	RAMPricePerByteHour float64
+	Hours               float64
+	MonthlyFactor       float64
 }
 
-func computeSavingsRows(rows []model.CostBucket, settings model.SavingsSettings, windowHours, monthlyFactor float64) []savingsComputation {
+func computeSavingsRows(rows []model.CostBucket, settings model.SavingsSettings, windowHours, monthlyHours float64) []savingsComputation {
 	out := make([]savingsComputation, 0, len(rows))
 	for _, row := range rows {
 		if isSystemGroup(row.Groups) {
 			continue
 		}
-		cpuReqCores := row.CPURequestHours / windowHours
-		cpuUseCores := row.CPUUsageHours / windowHours
-		ramReqBytes := row.RAMRequestByteHours / windowHours
-		ramUseBytes := row.RAMUsageByteHours / windowHours
+		rowHours := effectiveHours(row, windowHours)
+		rowMonthlyFactor := monthlyHours / rowHours
+		cpuReqCores := row.CPURequestHours / rowHours
+		cpuUseCores := row.CPUUsageHours / rowHours
+		ramReqBytes := row.RAMRequestByteHours / rowHours
+		ramUseBytes := row.RAMUsageByteHours / rowHours
 
 		var savings float64
 		kind := "rightsize"
@@ -401,13 +481,13 @@ func computeSavingsRows(rows []model.CostBucket, settings model.SavingsSettings,
 			targetCPU := cpuUseCores * headroom
 			targetRAM := ramUseBytes * headroom
 			if cpuReqCores > targetCPU*deadband {
-				savings += (cpuReqCores - targetCPU) * windowHours * cpuPrice
+				savings += (cpuReqCores - targetCPU) * rowHours * cpuPrice
 			}
 			if ramReqBytes > targetRAM*deadband {
-				savings += (ramReqBytes - targetRAM) * windowHours * ramPrice
+				savings += (ramReqBytes - targetRAM) * rowHours * ramPrice
 			}
 		}
-		monthlySavings := savings * monthlyFactor
+		monthlySavings := savings * rowMonthlyFactor
 		cpuPrice := 0.0
 		if row.CPURequestHours > 0 {
 			cpuPrice = row.CPUCost / row.CPURequestHours
@@ -443,6 +523,8 @@ func computeSavingsRows(rows []model.CostBucket, settings model.SavingsSettings,
 			OpenCostTargetRAM:   math.Max(ramUseBytes*headroom, 0),
 			CPUPricePerCoreHour: cpuPrice,
 			RAMPricePerByteHour: ramPrice,
+			Hours:               rowHours,
+			MonthlyFactor:       rowMonthlyFactor,
 		})
 	}
 	return out
@@ -471,24 +553,25 @@ func (s *Server) handleSavings(w http.ResponseWriter, r *http.Request) {
 	if windowHours <= 0 {
 		windowHours = 1
 	}
+	coverageHours := maxCoverageHours(rows, windowHours)
 	monthlyHours := savingsSettings.EffectiveMonthlyHours()
-	monthlyFactor := monthlyHours / windowHours
+	coverageMonthlyFactor := monthlyHours / coverageHours
 
 	idleCost, err := s.namespaceCost(r, q, "__idle__")
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "idle query failed", err)
 		return
 	}
-	pvWaste, err := s.store.QueryPVWaste(r.Context(), q)
+	pvWasteResult, err := s.store.QueryPVWaste(r.Context(), q, clickhouse.PVWasteOptions{
+		MonthlyHours:  monthlyHours,
+		MonthlyFactor: coverageMonthlyFactor,
+	})
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "pv waste query failed", err)
 		return
 	}
-	var pvWasteMonthlySavings float64
-	for i := range pvWaste {
-		pvWaste[i].MonthlyCost = pvWasteMonthly(pvWaste[i], monthlyFactor, monthlyHours)
-		pvWasteMonthlySavings += pvWaste[i].MonthlyCost
-	}
+	pvWaste := pvWasteResult.Rows
+	pvWasteMonthlySavings := pvWasteResult.TotalMonthlyCost
 	commitments := make([]commitmentView, 0, len(savingsSettings.Commitments))
 	for _, c := range savingsSettings.Commitments {
 		commitments = append(commitments, commitmentView{
@@ -503,8 +586,9 @@ func (s *Server) handleSavings(w http.ResponseWriter, r *http.Request) {
 		To:                    q.To,
 		Currency:              s.cfg.Currency,
 		WindowHours:           windowHours,
+		CoverageHours:         coverageHours,
 		IdleCost:              idleCost,
-		IdleMonthlySavings:    idleCost * monthlyFactor,
+		IdleMonthlySavings:    idleCost * coverageMonthlyFactor,
 		PVWasteMonthlySavings: pvWasteMonthlySavings,
 		PVWaste:               pvWaste,
 		Commitments:           commitments,
@@ -516,7 +600,7 @@ func (s *Server) handleSavings(w http.ResponseWriter, r *http.Request) {
 		}
 		resp.TotalCost += row.TotalCost
 	}
-	for _, computation := range computeSavingsRows(rows, savingsSettings, windowHours, monthlyFactor) {
+	for _, computation := range computeSavingsRows(rows, savingsSettings, windowHours, monthlyHours) {
 		if computation.MonthlySavingsRaw < savingsSettings.MinMonthlySavings {
 			continue
 		}
@@ -732,6 +816,13 @@ func (s *Server) handleEco(w http.ResponseWriter, r *http.Request) {
 
 func wasteFor(row model.CostBucket) float64 {
 	return math.Max(0, (1-row.CPUEfficiency)*row.CPUCost+(1-row.RAMEfficiency)*row.RAMCost)
+}
+
+func computeOverallEfficiency(totalSpend, nonStorageWaste float64) float64 {
+	if totalSpend <= 0 {
+		return 0
+	}
+	return math.Min(1, math.Max(0, (totalSpend-nonStorageWaste)/totalSpend))
 }
 
 func isSystemGroup(groups map[string]string) bool {

@@ -2,8 +2,10 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/slim/kubeco/internal/model"
 )
@@ -16,19 +18,28 @@ type pageParams struct {
 }
 
 func parsePage(r *http.Request, defSort, defOrder string, allowedSorts []string, defLimit int) pageParams {
+	return parsePageValues(r.URL.Query(), "", defSort, defOrder, allowedSorts, defLimit)
+}
+
+func parsePageValues(q url.Values, prefix, defSort, defOrder string, allowedSorts []string, defLimit int) pageParams {
 	p := pageParams{Limit: defLimit, Sort: defSort, Order: defOrder}
-	q := r.URL.Query()
-	if raw := q.Get("limit"); raw != "" {
+	key := func(name string) string {
+		if prefix == "" {
+			return name
+		}
+		return prefix + strings.ToUpper(name[:1]) + name[1:]
+	}
+	if raw := q.Get(key("limit")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 500 {
 			p.Limit = n
 		}
 	}
-	if raw := q.Get("offset"); raw != "" {
+	if raw := q.Get(key("offset")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
 			p.Offset = n
 		}
 	}
-	if raw := q.Get("sort"); raw != "" {
+	if raw := q.Get(key("sort")); raw != "" {
 		for _, allowed := range allowedSorts {
 			if raw == allowed {
 				p.Sort = raw
@@ -36,7 +47,7 @@ func parsePage(r *http.Request, defSort, defOrder string, allowedSorts []string,
 			}
 		}
 	}
-	if raw := q.Get("order"); raw == "asc" || raw == "desc" {
+	if raw := q.Get(key("order")); raw == "asc" || raw == "desc" {
 		p.Order = raw
 	}
 	return p

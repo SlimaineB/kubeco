@@ -1,0 +1,156 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-proxy-config
+  namespace: kubeco
+data:
+  config.yaml: |
+    log_level: info
+
+    prometheus_proxy:
+      addr: ":8081"
+      read_timeout: 30s
+      write_timeout: 60s
+      idle_timeout: 60s
+      max_body_bytes: 8388608
+      routes:
+        - name: mimir-prod
+          path_prefix: /prometheus
+          upstream_url: http://mimir.monitoring.svc.cluster.local:8080/prometheus
+          timeout: 30s
+          headers:
+            X-Scope-OrgID: prod
+          basic_auth:
+            username: kubeco
+            password_file: /etc/prometheus-proxy/auth/password
+          metric_aliases:
+            kube_pod_container_status_running: kube_pod_container_info
+            pod_info: kube_pod_info
+            pod_pvc_volume: kube_pod_spec_volumes_persistentvolumeclaims_info
+            container_memory_allocations_bytes: container_memory_working_set_bytes
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: prometheus-proxy-auth
+  namespace: kubeco
+type: Opaque
+stringData:
+  password: change-me
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus-proxy
+  namespace: kubeco
+  labels:
+    app: prometheus-proxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: prometheus-proxy
+  template:
+    metadata:
+      labels:
+        app: prometheus-proxy
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: prometheus-proxy
+      containers:
+        - name: prometheus-proxy
+          image: ghcr.io/slimaineb/kubeco:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - proxy
+            - -config
+            - /etc/prometheus-proxy/config.yaml
+          ports:
+            - name: http
+              containerPort: 8081
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus-proxy
+              readOnly: true
+            - name: auth
+              mountPath: /etc/prometheus-proxy/auth
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-proxy-config
+        - name: auth
+          secret:
+            secretName: prometheus-proxy-auth
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus-proxy
+  namespace: kubeco
+spec:
+  selector:
+    app: prometheus-proxy
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: prometheus-proxy
+  namespace: kubeco
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: prometheus-proxy
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300

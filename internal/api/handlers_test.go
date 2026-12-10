@@ -151,9 +151,9 @@ func TestParsePage(t *testing.T) {
 func TestMergeCostRows(t *testing.T) {
 	now := time.Now().UTC()
 	rows := []model.CostBucket{
-		{Groups: map[string]string{"namespace": "a"}, Bucket: now, TotalCost: 2, CPUCost: 1, CPURequestHours: 2, CPUUsageHours: 1},
-		{Groups: map[string]string{"namespace": "a"}, Bucket: now.Add(time.Hour), TotalCost: 3, CPUCost: 2, CPURequestHours: 2, CPUUsageHours: 1},
-		{Groups: map[string]string{"namespace": "b"}, Bucket: now, TotalCost: 4, CPUCost: 1},
+		{Groups: map[string]string{"namespace": "a"}, Bucket: now, TotalCost: 2, CPUCost: 1, CPURequestHours: 2, CPUUsageHours: 1, CoverageHours: 1},
+		{Groups: map[string]string{"namespace": "a"}, Bucket: now.Add(time.Hour), TotalCost: 3, CPUCost: 2, CPURequestHours: 2, CPUUsageHours: 1, CoverageHours: 1},
+		{Groups: map[string]string{"namespace": "b"}, Bucket: now, TotalCost: 4, CPUCost: 1, CoverageHours: 1},
 	}
 	merged := mergeCostRows(rows)
 	if len(merged) != 2 {
@@ -170,6 +170,9 @@ func TestMergeCostRows(t *testing.T) {
 			}
 			if row.CPUEfficiency != 0.5 {
 				t.Fatalf("efficiency not recomputed: %+v", row)
+			}
+			if row.CoverageHours != 2 {
+				t.Fatalf("coverage hours not summed: %+v", row)
 			}
 		case "b":
 			if row.TotalCost != 4 {

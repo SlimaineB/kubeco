@@ -125,6 +125,32 @@ func TestNormalizeIdleAndEfficiency(t *testing.T) {
 	}
 }
 
+func TestNormalizeKeepsZeroUsageWhenPodIsStuck(t *testing.T) {
+	w := scrapeWindow{
+		start: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		end:   time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC),
+	}
+	allocs := []opencost.Allocation{{
+		Name:          "stuck",
+		Properties:    opencost.Properties{Namespace: "ns", Pod: "stuck"},
+		CPUHours:      4,
+		RAMByteHours:  8e9,
+		CPURequestAvg: 4,
+		RAMRequestAvg: 8e9,
+		CPUCost:       2,
+		RAMCost:       2,
+		TotalCost:     4,
+	}}
+	samples := normalize(allocs, "c", "USD", w)
+	s := samples[0]
+	if s.CPUUsageHours != 0 || s.RAMUsageByteHours != 0 {
+		t.Fatalf("zero usage was replaced: cpu=%v ram=%v", s.CPUUsageHours, s.RAMUsageByteHours)
+	}
+	if s.CPUEfficiency != 0 || s.RAMEfficiency != 0 || s.TotalEfficiency != 0 {
+		t.Fatalf("unexpected efficiency for zero usage: %v/%v/%v", s.CPUEfficiency, s.RAMEfficiency, s.TotalEfficiency)
+	}
+}
+
 func TestNormalizeUnallocatedIdentity(t *testing.T) {
 	allocs := []opencost.Allocation{{Name: "unallocated", TotalCost: 1}}
 	samples := normalize(allocs, "c", "USD", scrapeWindow{})

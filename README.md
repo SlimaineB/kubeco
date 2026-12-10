@@ -106,6 +106,7 @@ minimal single-cluster Docker test or a central multi-tenant Compose setup.
 kubeco all       -config config.yaml   # default
 kubeco server    -config config.yaml   # API + UI only
 kubeco collector -config config.yaml   # ingestion only (add -once for cron)
+kubeco proxy     -config config.yaml   # Prometheus/Mimir gateway only
 ```
 
 ## Real mode on Kubernetes
@@ -254,10 +255,11 @@ Query parameters for `/costs`, `/summary`, `/efficiency`, `/savings` and `/eco`:
   `/summary`, `/efficiency`, `/eco`, `/savings`, `/assets/nodes`, `/assets/pvs`,
   `/labels`, `/label-values` and `/filter-values`
 
-`/api/v1/recommendations/krr` accepts `window` / `from` / `to`, `cluster`, plus
-`cpu_percentile` (default `95`), `memory_buffer` (default `15`), `points_required`
-(default `100`), `oom_bump_up_ratio` (default `1.2`), `oom_min_bump_up` (default
-`104857600` bytes) and `step` (default derived from the selected history).
+`/api/v1/recommendations/krr` accepts `window` / `from` / `to`, `cluster`,
+`namespace`, `workload`, `kind`, plus `cpu_percentile` (default `95`),
+`memory_buffer` (default `15`), `points_required` (default `100`),
+`oom_bump_up_ratio` (default `1.2`), `oom_min_bump_up` (default `104857600`
+bytes) and `step` (default derived from the selected history).
 
 The web UI uses the same parameters for drill-downs: click a namespace to move
 to workloads, then to pods. The group-by picker is a searchable command palette
@@ -375,6 +377,56 @@ default step scales from 75s over 24h to 15m over 30d so a 14-day cross-check
 stays bounded. For Mimir, use `prometheus_tenant` or an explicit
 `X-Scope-OrgID` header.
 
+### Prometheus/Mimir gateway
+
+Some managed Prometheus/Mimir tenants do not expose every metric OpenCost
+expects (`kube_pod_container_status_running`, `pod_info`, `pod_pvc_volume`,
+`container_memory_allocations_bytes`, ...). The optional `kubeco proxy` is a
+stateless reverse proxy that renames those metric identifiers in PromQL and
+injects the tenant/auth headers before forwarding. Point OpenCost (and KRR) at
+it instead of Prometheus directly.
+
+```bash
+kubeco proxy -config config.yaml
+curl localhost:8081/healthz
+curl localhost:8081/prometheus/api/v1/query?query=pod_info
+```
+
+It proxies every path except the reserved local endpoints `/healthz`, `/readyz`
+and `/metrics`, matches routes by longest `path_prefix`, strips that prefix,
+and preserves the upstream URL path. It rewrites `query` and `match[]` values in
+both GET query strings and `application/x-www-form-urlencoded` POST bodies.
+PromQL strings and label keys are not rewritten. Aliases only rename existing
+metrics: the target metric must already be scraped and must expose compatible
+labels/values.
+
+```yaml
+prometheus_proxy:
+  addr: ":8081"
+  routes:
+    - name: prod
+      path_prefix: /prometheus
+      upstream_url: http://mimir.monitoring.svc.cluster.local:8080/prometheus
+      headers:
+        X-Scope-OrgID: prod
+      basic_auth:
+        username: kubeco
+        password_file: /etc/prometheus-proxy/auth/password
+      metric_aliases:
+        kube_pod_container_status_running: kube_pod_container_info
+        pod_info: kube_pod_info
+        pod_pvc_volume: kube_pod_spec_volumes_persistentvolumeclaims_info
+        container_memory_allocations_bytes: container_memory_working_set_bytes
+```
+
+Routes, headers and aliases are independent, so one Deployment can serve
+several Mimir tenants/clusters or several upstreams. The proxy keeps no state,
+which makes it safe to run multiple replicas behind a Service and scale with an
+HPA. See [`config.example.yaml`](config.example.yaml) for all options and
+[`deploy/k8s/prometheus-proxy.yaml`](deploy/k8s/prometheus-proxy.yaml) for a
+two-replica example. That manifest includes an HPA, so install
+`metrics-server` if the cluster does not already provide resource metrics.
+
 ### Operating schedules
 
 The **Schedules** tab defines per-workload operating days/hours, timezone,
@@ -481,10 +533,10 @@ curl 'localhost:8080/api/v1/filter-values?window=7d&field=namespace&q=prod&limit
 curl 'localhost:8080/api/v1/summary?window=7d&groupBy=namespace&limit=25&offset=25&sort=totalCost&order=desc'
 ```
 
-Budgets are evaluated by the alert engine. A budget fires a `warning` at the
-global `alerts.warn_ratio` of its amount and a `critical` at 100%, with a
-per-budget cooldown. The per-budget `warnRatio` is stored for the UI, but the
-evaluator currently uses `alerts.warn_ratio`:
+Budgets are evaluated by the alert engine. A budget fires a `warning` at its
+own `warnRatio` of the amount (`0.8` = 80%) and a `critical` at 100%, with a
+per-budget cooldown. The UI labels the threshold as `Warn at (%)` and shows an
+**At this pace** projection for daily/monthly budgets:
 
 ```bash
 curl -X POST localhost:8080/api/v1/budgets \

@@ -61,13 +61,16 @@ func (e *Engine) Evaluate(ctx context.Context) error {
 	}
 	now := e.now().UTC()
 	cooldown := e.cfg.Cooldown.Std()
-	warnRatio := e.cfg.WarnRatio
-	if warnRatio <= 0 || warnRatio > 1 {
-		warnRatio = 0.8
-	}
 	for _, b := range budgets {
 		if b.Amount <= 0 {
 			continue
+		}
+		warnRatio := b.WarnRatio
+		if warnRatio <= 0 || warnRatio > 1 {
+			warnRatio = e.cfg.WarnRatio
+		}
+		if warnRatio <= 0 || warnRatio > 1 {
+			warnRatio = 0.8
 		}
 		from, to := periodRange(b.Period, now)
 		spent, err := e.store.SpendForBudget(ctx, b.ScopeType, b.ScopeValue, from, to)
@@ -134,12 +137,6 @@ func (e *Engine) markFired(id string, now time.Time) {
 }
 
 func periodRange(period string, now time.Time) (time.Time, time.Time) {
-	switch period {
-	case "daily":
-		return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), now
-	case "monthly":
-		return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), now
-	default:
-		return now.AddDate(0, 0, -30), now
-	}
+	start, _ := model.BudgetPeriod(period, now)
+	return start, now
 }

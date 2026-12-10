@@ -139,55 +139,67 @@
       <article class="kpi"><span class="kpi-label">Clusters</span><span class="kpi-value" data-kpi="clusters">—</span><span class="kpi-sub" data-kpi="clusters_sub">reporting</span></article>
     </section>
 
-    <section class="panel chart-panel">
-      <div class="panel-head">
-        <div><span class="kicker">trend</span><h2>Spend over time</h2></div>
-        <span class="panel-meta" id="chart-meta">—</span>
-      </div>
-      <div class="chart-wrap"><canvas id="chart" aria-label="Cost over time chart"></canvas></div>
-    </section>
+    <nav class="subnav overview-subnav" id="overview-subnav" role="tablist" aria-label="Overview section">
+      <button data-overview-tab="breakdown" class="on" role="tab" aria-selected="true">Breakdown</button>
+      <button data-overview-tab="chart" role="tab" aria-selected="false">Trend</button>
+      <button data-overview-tab="bubbles" role="tab" aria-selected="false">Biggest spend</button>
+    </nav>
 
-    <section class="panel bubble-panel">
-      <div class="panel-head">
-        <div><span class="kicker">at a glance</span><h2>Biggest spend</h2></div>
-        <div class="panel-tools">
-          <span class="panel-meta" id="overview-bubble-meta">—</span>
-          <div class="bubble-toggle" role="tablist" aria-label="Display mode">
-            <button class="on" type="button" data-bubble-mode="bubbles" data-bubble-target="overview-bubbles" role="tab" aria-selected="true">Bubbles</button>
-            <button type="button" data-bubble-mode="list" data-bubble-target="overview-bubbles" role="tab" aria-selected="false">List</button>
+    <div class="overview-pane" data-overview-panel="breakdown">
+      <section class="panel overview-table-panel">
+        <div class="panel-head">
+          <div><span class="kicker" id="breakdown-kicker">breakdown</span><h2 id="breakdown-title">By namespace</h2></div>
+          <span class="panel-meta" id="breakdown-count">—</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="sortable" data-sort-table="breakdown" data-sort="name">Name</th>
+                <th class="num sortable" data-sort-table="breakdown" data-sort="totalCost">Total</th>
+                <th class="num sortable" data-sort-table="breakdown" data-sort="cpuCost">CPU</th>
+                <th class="num sortable" data-sort-table="breakdown" data-sort="ramCost">Memory</th>
+                <th class="num sortable" data-sort-table="breakdown" data-sort="pvCost">Storage</th>
+                <th class="num sortable" data-sort-table="breakdown" data-sort="networkCost">Network</th>
+                <th class="share-col">Share</th>
+                <th class="action-col col-actions-detail">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="breakdown-body">
+              <tr><td colspan="8" class="empty">Loading costs…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-pager" id="breakdown-pager"></div>
+      </section>
+    </div>
+
+    <div class="overview-pane" data-overview-panel="chart" hidden>
+      <section class="panel chart-panel">
+        <div class="panel-head">
+          <div><span class="kicker">trend</span><h2>Spend over time</h2></div>
+          <span class="panel-meta" id="chart-meta">—</span>
+        </div>
+        <div class="chart-wrap"><canvas id="chart" aria-label="Cost over time chart"></canvas></div>
+      </section>
+    </div>
+
+    <div class="overview-pane" data-overview-panel="bubbles" hidden>
+      <section class="panel bubble-panel">
+        <div class="panel-head">
+          <div><span class="kicker">at a glance</span><h2>Biggest spend</h2></div>
+          <div class="panel-tools">
+            <span class="panel-meta" id="overview-bubble-meta">—</span>
+            <div class="bubble-toggle" role="tablist" aria-label="Display mode">
+              <button class="on" type="button" data-bubble-mode="bubbles" data-bubble-target="overview-bubbles" role="tab" aria-selected="true">Bubbles</button>
+              <button type="button" data-bubble-mode="list" data-bubble-target="overview-bubbles" role="tab" aria-selected="false">List</button>
+            </div>
           </div>
         </div>
-      </div>
-      <div class="bubble-map" id="overview-bubbles" role="img" aria-label="Bubble map of biggest spend"></div>
-      <p class="bubble-note">Bubble size = spend · click a bubble to drill down</p>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head">
-        <div><span class="kicker" id="breakdown-kicker">breakdown</span><h2 id="breakdown-title">By namespace</h2></div>
-        <span class="panel-meta" id="breakdown-count">—</span>
-      </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th class="sortable" data-sort-table="breakdown" data-sort="name">Name</th>
-              <th class="num sortable" data-sort-table="breakdown" data-sort="totalCost">Total</th>
-              <th class="num sortable" data-sort-table="breakdown" data-sort="cpuCost">CPU</th>
-              <th class="num sortable" data-sort-table="breakdown" data-sort="ramCost">Memory</th>
-              <th class="num sortable" data-sort-table="breakdown" data-sort="pvCost">Storage</th>
-              <th class="num sortable" data-sort-table="breakdown" data-sort="networkCost">Network</th>
-              <th class="share-col">Share</th>
-              <th class="action-col col-actions-detail">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="breakdown-body">
-            <tr><td colspan="8" class="empty">Loading costs…</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="table-pager" id="breakdown-pager"></div>
-    </section>
+        <div class="bubble-map" id="overview-bubbles" role="img" aria-label="Bubble map of biggest spend"></div>
+        <p class="bubble-note">Bubble size = spend · click a bubble to drill down</p>
+      </section>
+    </div>
     </section>
 
     <section class="view history-view" data-view="history" id="view-history" hidden>
@@ -252,8 +264,8 @@
             <thead>
               <tr>
                 <th>Name</th>
-                <th class="num">First half</th>
-                <th class="num">Second half</th>
+                <th class="num" title="Average value per bucket in the first half of the window">First half avg</th>
+                <th class="num" title="Average value per bucket in the second half of the window">Second half avg</th>
                 <th class="num">Change</th>
                 <th>Trend</th>
                 <th class="share-col">Share</th>
@@ -268,80 +280,112 @@
     </section>
 
     <section class="view" data-view="efficiency" id="view-efficiency" hidden>
-      <section class="kpi-grid">
-        <article class="kpi kpi-accent"><span class="kpi-label">Total waste</span><span class="kpi-value" id="eff-waste">—</span><span class="kpi-sub" id="eff-total-sub">cost-weighted efficiency</span></article>
-        <article class="kpi"><span class="kpi-label">CPU efficiency</span><span class="kpi-value" id="eff-cpu">—</span><span class="kpi-sub">requests vs usage</span></article>
-        <article class="kpi"><span class="kpi-label">RAM efficiency</span><span class="kpi-value" id="eff-ram">—</span><span class="kpi-sub">requests vs usage</span></article>
-        <article class="kpi"><span class="kpi-label">Idle cost</span><span class="kpi-value" id="eff-idle">—</span><span class="kpi-sub">unused capacity</span></article>
-        <article class="kpi"><span class="kpi-label">Unallocated</span><span class="kpi-value" id="eff-unalloc">—</span><span class="kpi-sub">outside workloads</span></article>
-        <article class="kpi"><span class="kpi-label">Storage waste</span><span class="kpi-value" id="eff-pv-waste">—</span><span class="kpi-sub" id="eff-pv-waste-sub">unmounted PVCs · monthly</span></article>
-      </section>
-      <section class="panel bubble-panel">
-        <div class="panel-head">
-          <div><span class="kicker">at a glance</span><h2>Biggest waste</h2></div>
-          <div class="panel-tools">
-          <span class="panel-meta" id="efficiency-bubble-meta">—</span>
-          <div class="bubble-toggle" role="tablist" aria-label="Display mode">
-            <button class="on" type="button" data-bubble-mode="bubbles" data-bubble-target="efficiency-bubbles" role="tab" aria-selected="true">Bubbles</button>
-            <button type="button" data-bubble-mode="list" data-bubble-target="efficiency-bubbles" role="tab" aria-selected="false">List</button>
+      <nav class="subnav" id="efficiency-subnav" role="tablist" aria-label="Efficiency section">
+        <button data-efficiency-tab="workload" class="on" role="tab" aria-selected="true">Workload waste</button>
+        <button data-efficiency-tab="storage" role="tab" aria-selected="false">Storage waste</button>
+      </nav>
+
+      <div class="efficiency-pane" data-efficiency-panel="workload">
+        <section class="kpi-grid">
+          <article class="kpi kpi-accent"><span class="kpi-label">Non-storage waste</span><span class="kpi-value" id="eff-waste">—</span><span class="kpi-sub">workload + idle + unallocated · window</span></article>
+          <article class="kpi"><span class="kpi-label">Overall efficiency</span><span class="kpi-value" id="eff-total-eff">—</span><span class="kpi-sub" id="eff-overall-sub">all spend · idle = 0%</span></article>
+          <article class="kpi"><span class="kpi-label">CPU efficiency</span><span class="kpi-value" id="eff-cpu">—</span><span class="kpi-sub">requests vs usage</span></article>
+          <article class="kpi"><span class="kpi-label">RAM efficiency</span><span class="kpi-value" id="eff-ram">—</span><span class="kpi-sub">requests vs usage</span></article>
+          <article class="kpi"><span class="kpi-label">Idle cost</span><span class="kpi-value" id="eff-idle">—</span><span class="kpi-sub">unused capacity</span></article>
+          <article class="kpi"><span class="kpi-label">Unallocated</span><span class="kpi-value" id="eff-unalloc">—</span><span class="kpi-sub">outside workloads</span></article>
+        </section>
+        <p class="threshold-legend">Efficiency thresholds: <span class="eff-good">≥ 60% good</span> · <span class="eff-warn">30–59% watch</span> · <span class="eff-bad">&lt; 30% low</span></p>
+
+        <nav class="subnav waste-subnav" id="waste-subnav" role="tablist" aria-label="Waste section">
+          <button data-waste-tab="glance" class="on" role="tab" aria-selected="true">At a glance</button>
+          <button data-waste-tab="attribution" role="tab" aria-selected="false">Waste attribution</button>
+        </nav>
+
+        <div class="waste-pane" data-waste-panel="glance">
+        <section class="panel bubble-panel">
+          <div class="panel-head">
+            <div><span class="kicker">at a glance</span><h2>Biggest waste</h2></div>
+            <div class="panel-tools">
+              <span class="panel-meta" id="efficiency-bubble-meta">—</span>
+              <div class="bubble-toggle" role="tablist" aria-label="Display mode">
+                <button class="on" type="button" data-bubble-mode="bubbles" data-bubble-target="efficiency-bubbles" role="tab" aria-selected="true">Bubbles</button>
+                <button type="button" data-bubble-mode="list" data-bubble-target="efficiency-bubbles" role="tab" aria-selected="false">List</button>
+              </div>
+            </div>
           </div>
+          <div class="bubble-map" id="efficiency-bubbles" role="img" aria-label="Bubble map of biggest waste"></div>
+          <p class="bubble-note">Bubble size = waste cost · click a bubble to drill down</p>
+        </section>
         </div>
+
+        <div class="waste-pane" data-waste-panel="attribution" hidden>
+        <section class="panel overview-table-panel">
+          <div class="panel-head">
+            <div><span class="kicker">waste attribution</span><h2>Who wastes what</h2></div>
+            <span class="panel-meta" id="eff-count">—</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="sortable" data-sort-table="efficiency" data-sort="name">Name</th>
+                  <th class="num sortable" data-sort-table="efficiency" data-sort="totalCost">Total</th>
+                  <th class="num sortable" data-sort-table="efficiency" data-sort="wasteCost">Waste</th>
+                  <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="cpuRequestHours" title="Average CPU requests over observed data in the selected window">CPU req avg</th>
+                  <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="cpuUsageHours">CPU used</th>
+                  <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="ramRequestHours" title="Average RAM requests over observed data in the selected window">RAM req avg</th>
+                  <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="ramUsageHours">RAM used</th>
+                  <th class="num sortable" data-sort-table="efficiency" data-sort="cpuEfficiency">CPU eff</th>
+                  <th class="num sortable" data-sort-table="efficiency" data-sort="ramEfficiency">RAM eff</th>
+                  <th class="share-col sortable" data-sort-table="efficiency" data-sort="totalEfficiency">Total eff</th>
+                  <th class="action-col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="efficiency-body">
+                <tr><td colspan="11" class="empty">Loading waste attribution…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="table-pager" id="efficiency-pager"></div>
+        </section>
         </div>
-        <div class="bubble-map" id="efficiency-bubbles" role="img" aria-label="Bubble map of biggest waste"></div>
-        <p class="bubble-note">Bubble size = waste cost · click a bubble to drill down</p>
-      </section>
-      <section class="panel">
-        <div class="panel-head">
-          <div><span class="kicker">waste attribution</span><h2>Who wastes what</h2></div>
-          <span class="panel-meta" id="eff-count">—</span>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th class="sortable" data-sort-table="efficiency" data-sort="name">Name</th>
-                <th class="num sortable" data-sort-table="efficiency" data-sort="totalCost">Total</th>
-                <th class="num sortable" data-sort-table="efficiency" data-sort="wasteCost">Waste</th>
-                <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="cpuRequestHours" title="Average CPU requests over the selected window">CPU req avg</th>
-                <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="cpuUsageHours">CPU used</th>
-                <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="ramRequestHours" title="Average RAM requests over the selected window">RAM req avg</th>
-                <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="ramUsageHours">RAM used</th>
-                <th class="num sortable" data-sort-table="efficiency" data-sort="cpuEfficiency">CPU eff</th>
-                <th class="num sortable" data-sort-table="efficiency" data-sort="ramEfficiency">RAM eff</th>
-                <th class="share-col sortable" data-sort-table="efficiency" data-sort="totalEfficiency">Total eff</th>
-                <th class="action-col">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="efficiency-body">
-              <tr><td colspan="11" class="empty">Loading waste attribution…</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="table-pager" id="efficiency-pager"></div>
-      </section>
-      <section class="panel">
-        <div class="panel-head">
-          <div><span class="kicker">storage waste</span><h2>Unmounted persistent volumes</h2></div>
-          <span class="panel-meta" id="eff-pv-waste-meta">—</span>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Claim</th>
-                <th>Namespace</th>
-                <th>Volume</th>
-                <th>Class</th>
-                <th class="num">Capacity</th>
-                <th class="num">Monthly waste</th>
-              </tr>
-            </thead>
-            <tbody id="eff-pv-waste-body">
-              <tr><td colspan="6" class="empty">Loading unmounted volumes…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+      </div>
+
+      <div class="efficiency-pane" data-efficiency-panel="storage" hidden>
+        <section class="kpi-grid three">
+          <article class="kpi kpi-accent"><span class="kpi-label">Storage waste</span><span class="kpi-value" id="eff-pv-waste">—</span><span class="kpi-sub">unmounted PVCs · monthly</span></article>
+          <article class="kpi"><span class="kpi-label">Unmounted PVCs</span><span class="kpi-value" id="eff-pv-count">—</span><span class="kpi-sub">claims</span></article>
+          <article class="kpi"><span class="kpi-label">Provisioned</span><span class="kpi-value" id="eff-pv-capacity">—</span><span class="kpi-sub">unmounted capacity</span></article>
+        </section>
+
+        <section class="panel overview-table-panel">
+          <div class="panel-head">
+            <div><span class="kicker">storage waste</span><h2>Unmounted persistent volumes</h2></div>
+            <div class="panel-tools">
+              <input class="table-search" id="eff-pv-waste-search" type="search" placeholder="Filter claim, namespace, volume…" aria-label="Filter unmounted persistent volumes">
+              <span class="panel-meta" id="eff-pv-waste-meta">—</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="sortable" data-sort-table="effPvs" data-sort="claimName">Claim</th>
+                  <th class="sortable" data-sort-table="effPvs" data-sort="namespace">Namespace</th>
+                  <th class="sortable" data-sort-table="effPvs" data-sort="pv">Volume</th>
+                  <th class="sortable" data-sort-table="effPvs" data-sort="storageClass">Class</th>
+                  <th class="num sortable" data-sort-table="effPvs" data-sort="capacityBytes">Capacity</th>
+                  <th class="num sortable" data-sort-table="effPvs" data-sort="monthlyCost">Monthly waste</th>
+                </tr>
+              </thead>
+              <tbody id="eff-pv-waste-body">
+                <tr><td colspan="6" class="empty">Loading unmounted volumes…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="table-pager" id="effPvs-pager"></div>
+        </section>
+      </div>
     </section>
 
     <section class="view eco-view" data-view="eco" id="view-eco" hidden>
@@ -496,6 +540,12 @@
     </section>
 
     <section class="view" data-view="savings" id="view-savings" hidden>
+      <nav class="subnav" id="savings-subnav" role="tablist" aria-label="Savings section">
+        <button data-savings-tab="opportunities" class="on" role="tab" aria-selected="true">Opportunities</button>
+        <button data-savings-tab="realized" role="tab" aria-selected="false">Realized</button>
+      </nav>
+
+      <div class="savings-pane" data-savings-panel="opportunities">
       <section class="kpi-grid">
         <article class="kpi kpi-accent"><span class="kpi-label">Monthly potential</span><span class="kpi-value" id="savings-total">—</span><span class="kpi-sub">rightsizing + idle workloads</span></article>
         <article class="kpi"><span class="kpi-label">Idle capacity</span><span class="kpi-value" id="savings-idle">—</span><span class="kpi-sub">monthly equivalent</span></article>
@@ -531,9 +581,9 @@
               <tr>
                 <th class="sortable" data-sort-table="savings" data-sort="name">Workload</th>
                 <th title="Rightsize = requests above target usage. Idle = almost no CPU/RAM usage; full cost is counted as savings.">Type</th>
-                <th class="num sortable" data-sort-table="savings" data-sort="currentCpuCores" title="Average CPU requests over the selected window">CPU avg</th>
+                <th class="num sortable" data-sort-table="savings" data-sort="currentCpuCores" title="Average CPU requests over observed data in the selected window">CPU avg</th>
                 <th class="num sortable col-detail" data-sort-table="savings" data-sort="usageCpuCores">CPU usage</th>
-                <th class="num sortable" data-sort-table="savings" data-sort="currentRamBytes" title="Average RAM requests over the selected window">RAM avg</th>
+                <th class="num sortable" data-sort-table="savings" data-sort="currentRamBytes" title="Average RAM requests over observed data in the selected window">RAM avg</th>
                 <th class="num sortable col-detail" data-sort-table="savings" data-sort="usageRamBytes">RAM usage</th>
                 <th class="num sortable" data-sort-table="savings" data-sort="windowCost">Window cost</th>
                 <th class="share-col sortable" data-sort-table="savings" data-sort="monthlySavings">Monthly savings</th>
@@ -592,6 +642,65 @@
           </table>
         </div>
       </section>
+      </div>
+
+      <div class="savings-pane" data-savings-panel="realized" hidden>
+        <section class="kpi-grid">
+          <article class="kpi kpi-accent"><span class="kpi-label">Realized to date</span><span class="kpi-value" id="realized-total">—</span><span class="kpi-sub">all actions · accrued since action</span></article>
+          <article class="kpi"><span class="kpi-label">Monthly run-rate</span><span class="kpi-value" id="realized-monthly">—</span><span class="kpi-sub">current request delta</span></article>
+          <article class="kpi"><span class="kpi-label">Measured actions</span><span class="kpi-value" id="realized-estimated">—</span><span class="kpi-sub">with request snapshots</span></article>
+          <article class="kpi"><span class="kpi-label">Not estimated</span><span class="kpi-value" id="realized-skipped">—</span><span class="kpi-sub">failed or missing snapshot</span></article>
+          <article class="kpi"><span class="kpi-label">Reference window</span><span class="kpi-value" id="realized-window">—</span><span class="kpi-sub" id="realized-prices">—</span></article>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <div><span class="kicker">realized</span><h2>Savings by action</h2></div>
+            <span class="panel-meta" id="realized-meta">—</span>
+          </div>
+          <p class="settings-note">Estimated from request reductions × CPU/RAM prices observed in the reference window. Rightsize, scale and scheduled scale actions are included when their audit snapshot contains request totals. “Saved to date” accrues from each action until the next action or now.</p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Workload</th>
+                  <th>Action</th>
+                  <th class="num">CPU saved</th>
+                  <th class="num">RAM saved</th>
+                  <th class="num">Monthly</th>
+                  <th class="share-col">Saved to date</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="realized-body">
+                <tr><td colspan="8" class="empty">Loading realized savings…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <div><span class="kicker">by workload</span><h2>Top realized savings</h2></div>
+            <span class="panel-meta" id="realized-workload-meta">—</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Workload</th>
+                  <th>Cluster</th>
+                  <th class="num">Actions</th>
+                  <th class="share-col">Saved to date</th>
+                  <th>Last action</th>
+                </tr>
+              </thead>
+              <tbody id="realized-workloads-body">
+                <tr><td colspan="5" class="empty">No realized savings yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
     </section>
 
     <section class="view" data-view="budgets" id="view-budgets" hidden>
@@ -603,27 +712,27 @@
         </div>
         <form class="budget-form" id="budget-form">
           <div class="bf-row">
-            <input id="b-name" name="name" placeholder="Budget name" required>
-            <input id="b-amount" name="amount" type="number" min="0" step="0.01" placeholder="Amount" required>
+            <label class="field bf-field"><span>Name</span><input id="b-name" name="name" placeholder="Budget name" required></label>
+            <label class="field bf-field"><span>Amount</span><input id="b-amount" name="amount" type="number" min="0" step="0.01" placeholder="Amount" required></label>
           </div>
           <div class="bf-row">
-            <select id="b-scope" name="scopeType">
+            <label class="field bf-field"><span>Scope</span><select id="b-scope" name="scopeType">
               <option value="global">Global</option>
               <option value="cluster">Cluster</option>
               <option value="namespace">Namespace</option>
               <option value="workload">Workload</option>
               <option value="label">Label</option>
-            </select>
-            <input id="b-scope-value" name="scopeValue" placeholder="scope value" disabled>
-            <select id="b-period" name="period">
+            </select></label>
+            <label class="field bf-field"><span>Scope value</span><input id="b-scope-value" name="scopeValue" placeholder="scope value" disabled></label>
+            <label class="field bf-field"><span>Period</span><select id="b-period" name="period">
               <option value="monthly">Monthly</option>
               <option value="daily">Daily</option>
               <option value="rolling30d">Rolling 30d</option>
-            </select>
+            </select></label>
           </div>
           <div class="bf-row">
-            <input id="b-currency" name="currency" value="USD" maxlength="8" aria-label="Currency">
-            <input id="b-warn" name="warnRatio" type="number" min="0.1" max="1" step="0.05" value="0.8" aria-label="Warning ratio">
+            <label class="field bf-field bf-currency"><span>Currency</span><input id="b-currency" name="currency" value="USD" maxlength="8"></label>
+            <label class="field bf-field" title="Alert when spend reaches this percentage of the budget."><span>Warn at (%)</span><input id="b-warn" name="warnRatio" type="number" min="10" max="100" step="5" value="80"></label>
             <button class="primary" type="submit">Save budget</button>
           </div>
         </form>
@@ -802,43 +911,12 @@
             <div><span class="kicker">automation</span><h2>Workload schedules</h2></div>
             <span class="panel-meta" id="schedules-count">—</span>
           </div>
-          <form class="schedule-form" id="schedule-form">
-            <input id="schedule-id" type="hidden">
-            <div class="schedule-row">
-              <label>Cluster<input id="schedule-cluster" placeholder="k3s" required></label>
-              <label>Namespace<input id="schedule-namespace" placeholder="apps" required></label>
-              <label>Workload<input id="schedule-workload" placeholder="web" required></label>
-              <label>Kind<select id="schedule-kind">
-                <option value="Deployment">Deployment</option>
-                <option value="StatefulSet">StatefulSet</option>
-                <option value="Rollout">Rollout</option>
-              </select></label>
-              <label>Replicas when active<input id="schedule-replicas" type="number" min="1" max="1000" step="1" value="1"></label>
-            </div>
-            <div class="schedule-row">
-              <label>Start<input id="schedule-start" type="time" value="09:00" required></label>
-              <label>End<input id="schedule-end" type="time" value="18:00" required></label>
-              <label>Timezone<input id="schedule-timezone" value="UTC" placeholder="Europe/Paris" required></label>
-              <label class="check-row"><input id="schedule-enabled" type="checkbox" checked> Enabled</label>
-              <label class="check-row"><input id="schedule-scale-zero" type="checkbox" checked> Scale to 0 outside hours</label>
-            </div>
-            <div class="schedule-bottom">
-              <div class="day-picker" id="schedule-days">
-                <button type="button" data-day="1">Mon</button>
-                <button type="button" data-day="2">Tue</button>
-                <button type="button" data-day="3">Wed</button>
-                <button type="button" data-day="4">Thu</button>
-                <button type="button" data-day="5">Fri</button>
-                <button type="button" data-day="6">Sat</button>
-                <button type="button" data-day="7">Sun</button>
-              </div>
-              <div class="schedule-actions">
-                <button class="ghost mini" id="schedule-reset" type="button">Clear</button>
-                <button class="primary" type="submit">Save schedule</button>
-              </div>
-            </div>
-            <p class="settings-note">ArgoCD applies the desired replica count every minute. Keep the manifest in sync: automated sync/self-heal can revert live patches. Schedules save immediately.</p>
-          </form>
+          <div class="schedule-runtime" id="schedule-runtime">
+            <span class="state-badge hidden" id="schedule-runtime-badge">provider</span>
+            <span class="schedule-runtime-text" id="schedule-runtime-text">Checking delivery provider…</span>
+            <button class="ghost mini" id="schedule-provider-btn" type="button">Configure ArgoCD</button>
+          </div>
+          <p class="settings-note schedule-howto"><strong>Where to edit:</strong> open a workload and use <strong>Act → Schedule</strong>. This page is the global overview: it lists every schedule, its next change, and lets you jump back to the workload to edit or remove it.</p>
           <div class="schedule-list" id="schedule-list"><div class="empty">No workload schedules configured.</div></div>
         </section>
       </div>
@@ -963,14 +1041,71 @@
       </div>
       <div class="action-body">
         <div class="action-status" id="action-status">Resolving ArgoCD…</div>
+        <div class="action-link-row" id="action-configure-row" hidden>
+          <button class="ghost mini" id="action-configure" type="button">Configure ArgoCD integration</button>
+        </div>
         <div class="action-link-row" id="action-links" hidden></div>
         <div class="action-warning" id="action-warning" hidden></div>
-        <div class="action-schedule" id="action-schedule" hidden></div>
+        <section class="action-section action-schedule-section" id="action-schedule-section">
+          <div class="action-schedule-head">
+            <div>
+              <h3>Schedule</h3>
+              <p class="settings-note">Keep this workload active during selected hours, then scale it to zero (or keep the same replicas) outside that window. A delivery provider is required to apply changes.</p>
+            </div>
+            <button class="ghost mini" id="action-schedule-edit" type="button">Add schedule</button>
+          </div>
+          <div class="action-schedule" id="action-schedule" hidden></div>
+          <form class="schedule-form action-schedule-form" id="schedule-form" hidden>
+            <input id="schedule-id" type="hidden">
+            <input id="schedule-cluster" type="hidden">
+            <input id="schedule-namespace" type="hidden">
+            <input id="schedule-workload" type="hidden">
+            <input id="schedule-kind" type="hidden">
+            <div class="schedule-row">
+              <label>Replicas during active hours<input id="schedule-replicas" type="number" min="1" max="1000" step="1" value="1"></label>
+              <label>Active from<input id="schedule-start" type="time" value="09:00" required></label>
+              <label>Active until<input id="schedule-end" type="time" value="18:00" required></label>
+              <label>Timezone<input id="schedule-timezone" value="UTC" placeholder="Europe/Paris" required aria-describedby="schedule-timezone-help"></label>
+            </div>
+            <div class="schedule-row action-schedule-checks">
+              <label class="check-row"><input id="schedule-enabled" type="checkbox" checked> Enable schedule</label>
+              <label class="check-row"><input id="schedule-scale-zero" type="checkbox" checked> Scale to 0 outside active hours</label>
+            </div>
+            <p class="settings-note schedule-hint" id="schedule-timezone-help">Use an IANA timezone such as <code>Europe/Paris</code> or <code>UTC</code>. End &lt; start means the window crosses midnight.</p>
+            <div class="schedule-days-block">
+              <span class="field-label">Active days</span>
+              <div class="schedule-bottom">
+                <div class="day-picker" id="schedule-days">
+                  <button type="button" data-day="1">Mon</button>
+                  <button type="button" data-day="2">Tue</button>
+                  <button type="button" data-day="3">Wed</button>
+                  <button type="button" data-day="4">Thu</button>
+                  <button type="button" data-day="5">Fri</button>
+                  <button type="button" data-day="6">Sat</button>
+                  <button type="button" data-day="7">Sun</button>
+                </div>
+                <div class="schedule-presets">
+                  <button class="ghost mini" type="button" data-schedule-preset="weekdays">Weekdays 9–18</button>
+                  <button class="ghost mini" type="button" data-schedule-preset="always">Always active</button>
+                </div>
+              </div>
+            </div>
+            <div class="schedule-preview" id="schedule-preview">Set an active window to see the resulting behaviour.</div>
+            <div class="action-gain" id="schedule-gain">Potential gain unavailable.</div>
+            <div class="schedule-actions schedule-submit">
+              <button class="ghost mini danger" id="schedule-remove" type="button" hidden>Remove schedule</button>
+              <button class="ghost mini" id="schedule-reset" type="button">Reset</button>
+              <button class="primary" type="submit">Save schedule</button>
+            </div>
+            <p class="settings-note">Keep the manifest in sync: ArgoCD automated sync/self-heal can revert live patches.</p>
+          </form>
+        </section>
         <div class="action-current" id="action-current" hidden></div>
         <div class="action-grid">
           <section class="action-section" id="action-scale-section" hidden>
             <h3>Scale to zero</h3>
             <p class="settings-note" id="action-scale-note">—</p>
+            <div class="action-gain" id="action-scale-gain">Potential gain unavailable.</div>
             <button class="danger" id="action-scale" type="button">Scale to 0</button>
           </section>
           <section class="action-section" id="action-rightsize-section" hidden>
@@ -980,7 +1115,14 @@
               <label>CPU (cores)<input id="action-cpu" type="number" min="0.001" step="0.001"></label>
               <label>RAM (MiB)<input id="action-ram" type="number" min="1" step="1"></label>
             </div>
+            <div class="action-gain" id="action-rightsize-gain">Potential gain unavailable.</div>
             <button class="primary" id="action-rightsize" type="button">Apply requests</button>
+          </section>
+          <section class="action-section" id="action-krr-section" hidden>
+            <h3>KRR cross-check</h3>
+            <p class="settings-note">Load the KRR/Robusta target for this workload only. Nothing is submitted until you review and apply.</p>
+            <button class="ghost" id="action-krr-load" type="button">Load KRR target</button>
+            <div class="action-krr" id="action-krr-result" hidden></div>
           </section>
         </div>
         <div class="action-result" id="action-result" hidden></div>
@@ -1058,6 +1200,7 @@
           <button class="primary" id="krr-run" type="button">Run cross-check</button>
         </div>
         <p class="settings-note">Uses the same Prometheus queries as KRR: CPU p95 per container and peak working set plus a memory buffer. Workload targets are the sum of their containers. Containers whose last termination reason was OOMKilled get a VPA-style RAM bump: max(request or peak + 100Mi, usage × 1.2).</p>
+        <p class="settings-note">This cross-check is read-only. To apply a KRR target, open <strong>Act</strong> on a single workload; there is no bulk apply.</p>
         <div class="action-status" id="krr-status">Choose a history window and run the cross-check.</div>
         <div class="action-warning" id="krr-warnings" hidden></div>
         <div class="krr-summary" id="krr-summary" hidden></div>

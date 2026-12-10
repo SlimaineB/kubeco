@@ -149,9 +149,9 @@ For each allocation, the collector derives:
   properties. Idle allocations become `__idle__`; missing or unallocated
   identities become `__unallocated__`.
 - `pod`, `container`, `node` and labels.
-- Request and usage hours. When OpenCost's average fields are present, they
-  are multiplied by the allocation duration; when they are zero, the raw
-  `cpuHours`/`ramByteHours` fields are used.
+- Request and usage hours. OpenCost's request/usage averages are multiplied
+  by the allocation duration. Raw `cpuHours`/`ramByteHours` stay separate and
+  are preserved even when usage is zero (for example a stuck pod).
 - CPU, RAM and total efficiency, clamped to `[0, 1]`. Total efficiency is
   weighted by CPU and RAM cost.
 - Cost components and total cost. If OpenCost's `totalCost` is zero, the
@@ -272,11 +272,17 @@ request hours:
 - **CPU efficiency** = CPU usage hours / CPU request hours, clamped to `[0,1]`.
 - **RAM efficiency** = RAM usage byte-hours / RAM request byte-hours, clamped
   to `[0,1]`.
-- **Total efficiency** = cost-weighted CPU/RAM efficiency, or a usage/request
-  fallback when costs are zero.
+- **Workload efficiency** = cost-weighted CPU/RAM efficiency, or a
+  usage/request fallback when costs are zero.
+- **Overall efficiency** = `(total spend - non-storage waste) / total spend`,
+  clamped to `[0,1]`. Non-storage waste is workload waste plus idle and
+  unallocated cost; unmounted-PV waste is reported separately.
 - **Waste row** = `(1 - CPU efficiency) * CPU cost +
-  (1 - RAM efficiency) * RAM cost`. The efficiency view also adds idle,
-  unallocated and unmounted-PV waste to its total.
+  (1 - RAM efficiency) * RAM cost`. The total is computed from aggregate
+  usage/request/cost values, not by summing rows, so it does not drift when the
+  group-by changes. Row attribution is normalized to that aggregate workload
+  waste. The efficiency view also adds idle, unallocated and unmounted-PV waste
+  to its total.
 - **Rightsize savings**: `target = usage * (1 + headroom)`. CPU or RAM is
   reduced when the request exceeds `target * (1 + deadband)`. The saved amount
   is the unused request hours multiplied by the observed cost per request
@@ -285,7 +291,12 @@ request hours:
   below `abandonedCpuThresholdCores` and RAM usage is below
   `abandonedRamThresholdBytes`, the workload's full window cost is counted as
   savings.
-- **Monthly savings** use `monthlyHours / windowHours` as the multiplier.
+- **Observed coverage**: request/usage averages divide by the time span
+  actually covered by stored windows for that group, not the full selected
+  range. On a fresh install a 7-day selection with 2 hours of data therefore
+  shows 2-hour averages, and the UI labels it as `2h of 7d data`. The API
+  returns `windowHours` (selected) and `coverageHours` (observed).
+- **Monthly savings** use `monthlyHours / coverageHours` as the multiplier.
   Unmounted PVC monthly savings use
   `capacityGiB * pricePerGBHour * monthlyHours`.
 - **Savings total**: recommendations plus unmounted PVC waste. Idle monthly
@@ -441,21 +452,23 @@ Budgets are definitions, not cost data. A budget has:
 - scope `global`, `cluster`, `namespace`, `workload` or `label`
   (`label` uses `key=value`);
 - amount, currency and period (`daily`, `monthly` or `rolling30d`);
-- a warning ratio used by the UI/API.
+- a warning ratio (`0.8` = 80%) used by the UI and the alert engine.
 
 The alert engine evaluates budgets on `alerts.eval_interval`. Spend comes from
 `cost_rollups`, or `label_rollups` for label scopes. A budget fires:
 
-- `warning` when spend reaches the configured threshold;
+- `warning` when spend reaches its `warnRatio`;
 - `critical` when spend reaches 100% of the amount.
 
 A per-budget cooldown prevents repeated alerts for the same budget. Fired alerts
-are stored in `alerts` and shown in the UI.
+are stored in `alerts` and shown in the UI. Budget spend does not apply
+query-time exclusions.
 
-Current behavior to be aware of: the evaluator uses the global
-`alerts.warn_ratio` for the warning threshold. The per-budget `warnRatio` value
-is accepted, stored and displayed, but the evaluator does not read it yet.
-Budget spend also does not apply query-time exclusions.
+The UI shows the threshold as `Warn at (%)`. For `daily` and `monthly` budgets
+it also shows an **At this pace** projection: `spent / elapsed fraction of the
+current period`, compared with the budget amount. The marker on the progress
+bar is that projected end-of-period position. `rolling30d` budgets show spend
+to date without a forward projection.
 
 ## 7. Practical test paths
 

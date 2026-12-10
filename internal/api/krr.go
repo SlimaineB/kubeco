@@ -68,6 +68,7 @@ type krrResponse struct {
 	From                   time.Time         `json:"from"`
 	To                     time.Time         `json:"to"`
 	WindowHours            float64           `json:"windowHours"`
+	CoverageHours          float64           `json:"coverageHours"`
 	Step                   string            `json:"step"`
 	Currency               string            `json:"currency"`
 	CPUPercentile          float64           `json:"cpuPercentile"`
@@ -114,6 +115,21 @@ func (s *Server) handleKRR(w http.ResponseWriter, r *http.Request) {
 	}
 
 	clusterFilter := splitList(p["cluster"])
+	namespaceFilter := strings.TrimSpace(p.Get("namespace"))
+	workloadFilter := strings.TrimSpace(p.Get("workload"))
+	kindFilter := strings.ToLower(strings.TrimSpace(p.Get("kind")))
+	matchesScope := func(namespace, workload, kind string) bool {
+		if namespaceFilter != "" && namespace != namespaceFilter {
+			return false
+		}
+		if workloadFilter != "" && workload != workloadFilter {
+			return false
+		}
+		if kindFilter != "" && strings.ToLower(kind) != kindFilter {
+			return false
+		}
+		return true
+	}
 	settings, err := s.store.GetSavingsSettings(r.Context())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "savings settings query failed", err)
@@ -136,14 +152,15 @@ func (s *Server) handleKRR(w http.ResponseWriter, r *http.Request) {
 	if windowHours <= 0 {
 		windowHours = 1
 	}
+	coverageHours := maxCoverageHours(rows, windowHours)
 	monthlyHours := settings.EffectiveMonthlyHours()
-	monthlyFactor := monthlyHours / windowHours
 
-	computations := computeSavingsRows(rows, settings, windowHours, monthlyFactor)
+	computations := computeSavingsRows(rows, settings, windowHours, monthlyHours)
 	resp := krrResponse{
 		From:                from,
 		To:                  to,
 		WindowHours:         windowHours,
+		CoverageHours:       coverageHours,
 		Step:                krr.DefaultStep(to.Sub(from)).String(),
 		Currency:            s.cfg.Currency,
 		CPUPercentile:       cpuPercentile,
@@ -237,6 +254,9 @@ func (s *Server) handleKRR(w http.ResponseWriter, r *http.Request) {
 		resp.Step = run.check.Step
 		resp.Warnings = append(resp.Warnings, prefixWarnings(lane.ID(), run.check.Warnings)...)
 		for _, rec := range run.check.Recommendations {
+			if !matchesScope(rec.Namespace, rec.Workload, rec.WorkloadKind) {
+				continue
+			}
 			key := krrRecKey{cluster: lane.ID(), namespace: rec.Namespace, workload: rec.Workload, kind: rec.WorkloadKind}
 			krrByKey[key] = rec
 			loose := krrRecKey{cluster: lane.ID(), namespace: rec.Namespace, workload: rec.Workload}
@@ -248,6 +268,9 @@ func (s *Server) handleKRR(w http.ResponseWriter, r *http.Request) {
 
 	for _, comp := range computations {
 		rec := comp.Recommendation
+		if !matchesScope(rec.Namespace, rec.Workload, rec.WorkloadKind) {
+			continue
+		}
 		rowKey := krrRecKey{cluster: rec.Cluster, namespace: rec.Namespace, workload: rec.Workload, kind: rec.WorkloadKind}
 		loose := krrRecKey{cluster: rec.Cluster, namespace: rec.Namespace, workload: rec.Workload}
 		costLoose[loose] = true
@@ -294,7 +317,7 @@ func (s *Server) handleKRR(w http.ResponseWriter, r *http.Request) {
 				if krrRec.CPUCores > comp.CurrentCPUCores {
 					view.KRRCPUIncrease = true
 				} else {
-					krrSavings := (comp.CurrentCPUCores - krrRec.CPUCores) * windowHours * comp.CPUPricePerCoreHour * monthlyFactor
+					krrSavings := (comp.CurrentCPUCores - krrRec.CPUCores) * comp.Hours * comp.CPUPricePerCoreHour * comp.MonthlyFactor
 					if krrSavings > 0 {
 						view.KRRCPUMonthlySavings = round(krrSavings, 2)
 					}
@@ -304,7 +327,7 @@ func (s *Server) handleKRR(w http.ResponseWriter, r *http.Request) {
 				if krrRec.RAMBytes > comp.CurrentRAMBytes {
 					view.KRRRAMIncrease = true
 				} else {
-					krrSavings := (comp.CurrentRAMBytes - krrRec.RAMBytes) * windowHours * comp.RAMPricePerByteHour * monthlyFactor
+					krrSavings := (comp.CurrentRAMBytes - krrRec.RAMBytes) * comp.Hours * comp.RAMPricePerByteHour * comp.MonthlyFactor
 					if krrSavings > 0 {
 						view.KRRRAMMonthlySavings = round(krrSavings, 2)
 					}

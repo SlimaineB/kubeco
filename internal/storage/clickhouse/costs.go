@@ -303,7 +303,8 @@ func (s *Store) QueryCosts(ctx context.Context, q model.CostQuery) ([]model.Cost
 	sb.WriteString(`, sum(cpu_cost), sum(ram_cost), sum(gpu_cost), sum(pv_cost),
 		sum(network_cost), sum(lb_cost), sum(shared_cost), sum(external_cost), sum(total_cost),
 		sum(cpu_hours), sum(ram_byte_hours), sum(gpu_hours),
-		sum(cpu_request_hours), sum(cpu_usage_hours), sum(ram_request_byte_hours), sum(ram_usage_byte_hours)
+		sum(cpu_request_hours), sum(cpu_usage_hours), sum(ram_request_byte_hours), sum(ram_usage_byte_hours),
+		toFloat64(dateDiff('second', min(window_start), max(window_end))) / 3600
 		FROM `)
 	sb.WriteString(plan.table)
 	sb.WriteString(` FINAL
@@ -411,10 +412,10 @@ func (s *Store) QueryCosts(ctx context.Context, q model.CostQuery) ([]model.Cost
 	out := make([]model.CostBucket, 0, 64)
 	for rows.Next() {
 		var (
-			bucket                                             time.Time
-			cpu, ram, gpu, pv, network, lb, shared, external   float64
-			total, cpuHours, ramByteHours, gpuHours            float64
-			cpuReqHours, cpuUseHours, ramReqHours, ramUseHours float64
+			bucket                                                            time.Time
+			cpu, ram, gpu, pv, network, lb, shared, external                  float64
+			total, cpuHours, ramByteHours, gpuHours                           float64
+			cpuReqHours, cpuUseHours, ramReqHours, ramUseHours, coverageHours float64
 		)
 		groupValues := make([]string, len(groupExprs))
 		dest := make([]any, 0, 2+len(groupValues)+16)
@@ -422,7 +423,7 @@ func (s *Store) QueryCosts(ctx context.Context, q model.CostQuery) ([]model.Cost
 		for i := range groupValues {
 			dest = append(dest, &groupValues[i])
 		}
-		dest = append(dest, &cpu, &ram, &gpu, &pv, &network, &lb, &shared, &external, &total, &cpuHours, &ramByteHours, &gpuHours, &cpuReqHours, &cpuUseHours, &ramReqHours, &ramUseHours)
+		dest = append(dest, &cpu, &ram, &gpu, &pv, &network, &lb, &shared, &external, &total, &cpuHours, &ramByteHours, &gpuHours, &cpuReqHours, &cpuUseHours, &ramReqHours, &ramUseHours, &coverageHours)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, fmt.Errorf("scan cost row: %w", err)
 		}
@@ -453,6 +454,7 @@ func (s *Store) QueryCosts(ctx context.Context, q model.CostQuery) ([]model.Cost
 			CPUEfficiency:       cpuEff,
 			RAMEfficiency:       ramEff,
 			TotalEfficiency:     totalEff,
+			CoverageHours:       coverageHours,
 		})
 	}
 	if err := rows.Err(); err != nil {

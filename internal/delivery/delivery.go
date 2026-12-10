@@ -32,6 +32,24 @@ type Current struct {
 	Containers []Container `json:"containers"`
 }
 
+func (c *Current) ReplicaCount() int32 {
+	if c == nil || c.Replicas == nil || *c.Replicas < 0 {
+		return 0
+	}
+	return *c.Replicas
+}
+
+func (c *Current) RequestTotals() (cpu, ram float64) {
+	if c == nil {
+		return 0, 0
+	}
+	for _, container := range c.Containers {
+		cpu += container.CPURequest
+		ram += container.RAMRequestBytes
+	}
+	return cpu, ram
+}
+
 type PodSummary struct {
 	Desired    int32  `json:"desired"`
 	Total      int32  `json:"total"`

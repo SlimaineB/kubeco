@@ -43,6 +43,14 @@ func (s *Store) ListActionAudits(ctx context.Context, query model.ActionAuditQue
 		where = append(where, "workload = ?")
 		args = append(args, query.Workload)
 	}
+	if !query.From.IsZero() {
+		where = append(where, "timestamp >= ?")
+		args = append(args, query.From.UTC())
+	}
+	if !query.To.IsZero() {
+		where = append(where, "timestamp < ?")
+		args = append(args, query.To.UTC())
+	}
 	stmt := `
 		SELECT id, timestamp, actor, provider, action, cluster, namespace, kind, workload, status, message, before, after
 		FROM action_audit`

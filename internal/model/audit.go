@@ -7,6 +7,8 @@ type ActionAuditQuery struct {
 	Namespace string
 	Kind      string
 	Workload  string
+	From      time.Time
+	To        time.Time
 	Limit     int
 }
 

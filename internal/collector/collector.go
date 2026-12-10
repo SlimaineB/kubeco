@@ -272,14 +272,8 @@ func normalize(allocs []opencost.Allocation, clusterID, currency string, w scrap
 		}
 		cpuRequestHours := a.CPURequestAvg * hours
 		cpuUsageHours := a.CPUUsageAvg * hours
-		if cpuUsageHours == 0 {
-			cpuUsageHours = a.CPUHours
-		}
 		ramRequestByteHours := a.RAMRequestAvg * hours
 		ramUsageByteHours := a.RAMUsageAvg * hours
-		if ramUsageByteHours == 0 {
-			ramUsageByteHours = a.RAMByteHours
-		}
 		cpuEff, ramEff, totalEff := model.ComputeEfficiency(cpuUsageHours, cpuRequestHours, ramUsageByteHours, ramRequestByteHours, a.CPUCost, a.RAMCost)
 		if cpuRequestHours <= 0 && a.CPUEfficiency > 0 {
 			cpuEff = a.CPUEfficiency

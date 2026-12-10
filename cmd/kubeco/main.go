@@ -19,6 +19,7 @@ import (
 	"github.com/slim/kubeco/internal/collector"
 	"github.com/slim/kubeco/internal/config"
 	"github.com/slim/kubeco/internal/delivery"
+	"github.com/slim/kubeco/internal/promproxy"
 	"github.com/slim/kubeco/internal/scheduler"
 	"github.com/slim/kubeco/internal/storage/clickhouse"
 	"github.com/slim/kubeco/internal/version"
@@ -41,6 +42,8 @@ func run(args []string) error {
 		return nil
 	case "server", "collector", "all":
 		return runService(args[0], args[1:])
+	case "proxy":
+		return runProxy(args[1:])
 	case "help", "-h", "--help":
 		usage()
 		return nil
@@ -57,6 +60,7 @@ Usage:
   kubeco [all]          run API, collector and alert engine (default)
   kubeco server         run the HTTP API + web UI
   kubeco collector      run the OpenCost collector
+  kubeco proxy          run the Prometheus/Mimir gateway
   kubeco version        print version
 
 Flags:
@@ -64,6 +68,32 @@ Flags:
   -log-level LEVEL      debug, info, warn or error
   -once                 collector only: scrape once and exit
 `)
+}
+
+func runProxy(args []string) error {
+	fs := flag.NewFlagSet("proxy", flag.ContinueOnError)
+	configPath := fs.String("config", defaultConfigPath(), "path to config file")
+	logLevel := fs.String("log-level", "", "log level override")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+	if *logLevel != "" {
+		cfg.LogLevel = *logLevel
+	}
+	logger := newLogger(cfg.LogLevel)
+	slog.SetDefault(logger)
+
+	proxy, err := promproxy.New(cfg.PrometheusProxy, logger)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return proxy.Run(ctx)
 }
 
 func runService(cmd string, args []string) error {

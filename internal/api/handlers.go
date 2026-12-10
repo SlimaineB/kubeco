@@ -177,7 +177,12 @@ func (s *Server) handleListBudgets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "budget query failed", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"budgets": budgets})
+	views, err := s.budgetViews(r.Context(), budgets, time.Now().UTC())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "budget spend query failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"budgets": views})
 }
 
 func (s *Server) handleCreateBudget(w http.ResponseWriter, r *http.Request) {
