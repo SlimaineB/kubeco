@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,6 +60,25 @@ type Check struct {
 	OOMMinBumpUpBytes   float64          `json:"oomMinBumpUpBytes"`
 	Recommendations     []Recommendation `json:"recommendations"`
 	Warnings            []string         `json:"warnings,omitempty"`
+}
+
+type SeriesPoint struct {
+	Timestamp int64   `json:"t"`
+	Value     float64 `json:"v"`
+}
+
+type WorkloadSeries struct {
+	Cluster   string        `json:"cluster"`
+	Namespace string        `json:"namespace"`
+	Workload  string        `json:"workload"`
+	Kind      string        `json:"kind"`
+	From      time.Time     `json:"from"`
+	To        time.Time     `json:"to"`
+	Step      string        `json:"step"`
+	Pods      int           `json:"pods"`
+	Points    int           `json:"points"`
+	CPU       []SeriesPoint `json:"cpu"`
+	RAM       []SeriesPoint `json:"ram"`
 }
 
 type Engine struct {
@@ -348,6 +368,130 @@ func (e *Engine) Run(ctx context.Context, opts Options) (Check, error) {
 		check.Warnings = append(check.Warnings, "no workloads had enough Prometheus data for the selected history")
 	}
 	return check, nil
+}
+
+func (e *Engine) Series(ctx context.Context, opts Options, namespace, workload, kind string) (WorkloadSeries, error) {
+	opts = normalizeOptions(opts)
+	result := WorkloadSeries{
+		Cluster:   e.cluster,
+		Namespace: namespace,
+		Workload:  workload,
+		Kind:      kind,
+		From:      opts.From,
+		To:        opts.To,
+		Step:      promDuration(opts.Step),
+		CPU:       []SeriesPoint{},
+		RAM:       []SeriesPoint{},
+	}
+	namespace = strings.TrimSpace(namespace)
+	workload = strings.TrimSpace(workload)
+	if workload == "" {
+		return result, fmt.Errorf("workload is required to load a series")
+	}
+	rangeClient, ok := e.client.(interface {
+		QueryRange(ctx context.Context, query string, from, to time.Time, step time.Duration) ([]RangeSeries, error)
+	})
+	if !ok {
+		return result, fmt.Errorf("prometheus client does not support range queries")
+	}
+	owners, _, err := e.podOwners(ctx)
+	if err != nil {
+		return result, err
+	}
+	namespaces := map[string]struct{}{}
+	matchKind := strings.ToLower(strings.TrimSpace(kind))
+	pods := make([]string, 0, 8)
+	for pod, owner := range owners {
+		if owner.workload != workload {
+			continue
+		}
+		if namespace != "" && pod.namespace != namespace {
+			continue
+		}
+		if matchKind != "" && strings.ToLower(owner.kind) != matchKind {
+			continue
+		}
+		namespaces[pod.namespace] = struct{}{}
+		pods = append(pods, pod.pod)
+	}
+	if len(pods) == 0 {
+		return result, fmt.Errorf("no running pods found for %s", workload)
+	}
+	if len(namespaces) > 1 && namespace == "" {
+		names := make([]string, 0, len(namespaces))
+		for name := range namespaces {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		return result, fmt.Errorf("workload %s exists in several namespaces (%s); specify namespace", workload, strings.Join(names, ", "))
+	}
+	for name := range namespaces {
+		result.Namespace = name
+	}
+	result.Pods = len(pods)
+	sort.Strings(pods)
+	quoted := make([]string, 0, len(pods))
+	for _, pod := range pods {
+		quoted = append(quoted, regexp.QuoteMeta(pod))
+	}
+	podMatch := "^(?:" + strings.Join(quoted, "|") + ")$"
+	parts := []string{
+		`image!=""`,
+		`container!=""`,
+		fmt.Sprintf(`namespace=%q`, result.Namespace),
+		fmt.Sprintf(`pod=~%q`, podMatch),
+	}
+	if match := e.clusterMatch(); match != "" {
+		parts = append(parts, strings.TrimPrefix(match, ","))
+	}
+	selector := "{" + strings.Join(parts, ",") + "}"
+	step := promDuration(opts.Step)
+	cpuQuery := fmt.Sprintf(`sum(rate(container_cpu_usage_seconds_total%s[%s]))`, selector, step)
+	ramQuery := fmt.Sprintf(`sum(container_memory_working_set_bytes%s)`, selector)
+	var cpuSeries, ramSeries []RangeSeries
+	var cpuErr, ramErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		cpuSeries, cpuErr = rangeClient.QueryRange(ctx, cpuQuery, opts.From, opts.To, opts.Step)
+	}()
+	go func() {
+		defer wg.Done()
+		ramSeries, ramErr = rangeClient.QueryRange(ctx, ramQuery, opts.From, opts.To, opts.Step)
+	}()
+	wg.Wait()
+	if cpuErr != nil {
+		return result, fmt.Errorf("cpu series: %w", cpuErr)
+	}
+	if ramErr != nil {
+		return result, fmt.Errorf("ram series: %w", ramErr)
+	}
+	if len(cpuSeries) > 0 {
+		result.CPU = toSeriesPoints(cpuSeries[0].Points)
+	}
+	if len(ramSeries) > 0 {
+		result.RAM = toSeriesPoints(ramSeries[0].Points)
+	}
+	result.Points = len(result.CPU)
+	if len(result.RAM) > result.Points {
+		result.Points = len(result.RAM)
+	}
+	if result.Points == 0 {
+		return result, fmt.Errorf("prometheus returned no samples for %s in the selected history", workload)
+	}
+	return result, nil
+}
+
+func toSeriesPoints(points []RangePoint) []SeriesPoint {
+	out := make([]SeriesPoint, 0, len(points))
+	for _, point := range points {
+		if math.IsNaN(point.Value) || math.IsInf(point.Value, 0) {
+			continue
+		}
+		out = append(out, SeriesPoint{Timestamp: point.Timestamp.Unix(), Value: point.Value})
+	}
+	return out
 }
 
 type podOwner struct {

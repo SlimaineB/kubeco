@@ -55,6 +55,9 @@ func TestDirectProviderListResolvePatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
+	if _, err := provider.Resolve(context.Background(), "k3s", "demo", "web", "deployment"); err != nil {
+		t.Fatalf("resolve lowercase kind: %v", err)
+	}
 	if _, ok := resolved.Handle.(argocd.Workload); !ok {
 		t.Fatalf("expected live workload handle, got %T", resolved.Handle)
 	}

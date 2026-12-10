@@ -163,6 +163,7 @@ func (p *DirectProvider) Resolve(ctx context.Context, cluster, namespace, worklo
 	if cluster != "" && cluster != p.clusterID {
 		return nil, ErrNotFound
 	}
+	kind = canonicalWorkloadKind(kind)
 	kinds := []string{kind}
 	if kind == "" {
 		kinds = []string{"Deployment", "StatefulSet", "DaemonSet", "Pod"}
@@ -177,6 +178,23 @@ func (p *DirectProvider) Resolve(ctx context.Context, cluster, namespace, worklo
 		}
 	}
 	return nil, ErrNotFound
+}
+
+func canonicalWorkloadKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "deployment":
+		return "Deployment"
+	case "statefulset":
+		return "StatefulSet"
+	case "daemonset":
+		return "DaemonSet"
+	case "pod":
+		return "Pod"
+	case "rollout":
+		return "Rollout"
+	default:
+		return strings.TrimSpace(kind)
+	}
 }
 
 func (p *DirectProvider) Patch(ctx context.Context, workload *Workload, patchType, patch string) error {

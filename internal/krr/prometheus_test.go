@@ -61,3 +61,42 @@ func TestPrometheusClientRejectsInvalidURL(t *testing.T) {
 		}
 	}
 }
+
+func TestPrometheusClientQueryRange(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/query_range" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if got := r.FormValue("query"); got != "sum(up)" {
+			t.Errorf("query = %q", got)
+		}
+		if got := r.FormValue("start"); got != "1767225600" {
+			t.Errorf("start = %q", got)
+		}
+		if got := r.FormValue("end"); got != "1767229200" {
+			t.Errorf("end = %q", got)
+		}
+		if got := r.FormValue("step"); got != "60" {
+			t.Errorf("step = %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"namespace":"default"},"values":[[1767225600,"1.5"],[1767225660,"2.5"]]}]}}`))
+	}))
+	defer server.Close()
+
+	client, err := NewPrometheusClient(server.URL, "", nil, 5*time.Second)
+	if err != nil {
+		t.Fatalf("NewPrometheusClient: %v", err)
+	}
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	series, err := client.QueryRange(context.Background(), "sum(up)", from, from.Add(time.Hour), time.Minute)
+	if err != nil {
+		t.Fatalf("QueryRange: %v", err)
+	}
+	if len(series) != 1 || len(series[0].Points) != 2 {
+		t.Fatalf("unexpected series: %+v", series)
+	}
+	if series[0].Points[1].Value != 2.5 {
+		t.Fatalf("unexpected point: %+v", series[0].Points[1])
+	}
+}

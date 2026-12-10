@@ -65,23 +65,24 @@ type krrSummary struct {
 }
 
 type krrResponse struct {
-	From                   time.Time         `json:"from"`
-	To                     time.Time         `json:"to"`
-	WindowHours            float64           `json:"windowHours"`
-	CoverageHours          float64           `json:"coverageHours"`
-	Step                   string            `json:"step"`
-	Currency               string            `json:"currency"`
-	CPUPercentile          float64           `json:"cpuPercentile"`
-	MemoryBufferPercent    float64           `json:"memoryBufferPercent"`
-	PointsRequired         int               `json:"pointsRequired"`
-	OOMBumpUpRatio         float64           `json:"oomBumpUpRatio"`
-	OOMMinBumpUpBytes      float64           `json:"oomMinBumpUpBytes"`
-	OpenCostMonthlySavings float64           `json:"openCostMonthlySavings"`
-	KRRMonthlySavings      float64           `json:"krrMonthlySavings"`
-	TotalMonthlySavings    float64           `json:"totalMonthlySavings"`
-	Summary                krrSummary        `json:"summary"`
-	Recommendations        []krrWorkloadView `json:"recommendations"`
-	Warnings               []string          `json:"warnings"`
+	From                   time.Time           `json:"from"`
+	To                     time.Time           `json:"to"`
+	WindowHours            float64             `json:"windowHours"`
+	CoverageHours          float64             `json:"coverageHours"`
+	Step                   string              `json:"step"`
+	Currency               string              `json:"currency"`
+	CPUPercentile          float64             `json:"cpuPercentile"`
+	MemoryBufferPercent    float64             `json:"memoryBufferPercent"`
+	PointsRequired         int                 `json:"pointsRequired"`
+	OOMBumpUpRatio         float64             `json:"oomBumpUpRatio"`
+	OOMMinBumpUpBytes      float64             `json:"oomMinBumpUpBytes"`
+	OpenCostMonthlySavings float64             `json:"openCostMonthlySavings"`
+	KRRMonthlySavings      float64             `json:"krrMonthlySavings"`
+	TotalMonthlySavings    float64             `json:"totalMonthlySavings"`
+	Summary                krrSummary          `json:"summary"`
+	Series                 *krr.WorkloadSeries `json:"series,omitempty"`
+	Recommendations        []krrWorkloadView   `json:"recommendations"`
+	Warnings               []string            `json:"warnings"`
 }
 
 type krrRecKey struct {
@@ -191,9 +192,11 @@ func (s *Server) handleKRR(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type laneRun struct {
-		lane  config.ClusterConfig
-		check krr.Check
-		err   error
+		lane      config.ClusterConfig
+		check     krr.Check
+		series    *krr.WorkloadSeries
+		seriesErr error
+		err       error
 	}
 	runs := make([]laneRun, 0, len(lanes))
 	seenLane := make(map[string]bool)
@@ -228,7 +231,7 @@ func (s *Server) handleKRR(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			engine := krr.NewEngine(client, lane.ID(), lane.PrometheusClusterLabel)
-			runs[i].check, runs[i].err = engine.Run(r.Context(), krr.Options{
+			options := krr.Options{
 				From:                from,
 				To:                  to,
 				CPUPercentile:       cpuPercentile,
@@ -237,7 +240,16 @@ func (s *Server) handleKRR(w http.ResponseWriter, r *http.Request) {
 				Step:                step,
 				OOMBumpUpRatio:      oomRatio,
 				OOMMinBumpUpBytes:   oomMinBump,
-			})
+			}
+			runs[i].check, runs[i].err = engine.Run(r.Context(), options)
+			if runs[i].err == nil && workloadFilter != "" {
+				series, seriesErr := engine.Series(r.Context(), options, namespaceFilter, workloadFilter, kindFilter)
+				if seriesErr != nil {
+					runs[i].seriesErr = seriesErr
+				} else {
+					runs[i].series = &series
+				}
+			}
 		}(i)
 	}
 	wg.Wait()
@@ -250,6 +262,12 @@ func (s *Server) handleKRR(w http.ResponseWriter, r *http.Request) {
 		if run.err != nil {
 			resp.Warnings = append(resp.Warnings, fmt.Sprintf("%s: %v", lane.ID(), run.err))
 			continue
+		}
+		if run.series != nil && resp.Series == nil {
+			resp.Series = run.series
+		}
+		if run.seriesErr != nil {
+			resp.Warnings = append(resp.Warnings, fmt.Sprintf("%s: series: %v", lane.ID(), run.seriesErr))
 		}
 		resp.Step = run.check.Step
 		resp.Warnings = append(resp.Warnings, prefixWarnings(lane.ID(), run.check.Warnings)...)

@@ -18,6 +18,24 @@ func sample(labels map[string]string, value float64) Sample {
 	return Sample{Metric: labels, Value: value}
 }
 
+type fakeRangeClient struct {
+	fakeClient
+}
+
+func (f fakeRangeClient) QueryRange(_ context.Context, query string, from, _ time.Time, _ time.Duration) ([]RangeSeries, error) {
+	value := 0.5
+	if strings.Contains(query, "container_memory_working_set_bytes") {
+		value = 128 * 1024 * 1024
+	}
+	return []RangeSeries{{
+		Metric: map[string]string{"namespace": "default"},
+		Points: []RangePoint{
+			{Timestamp: from, Value: value},
+			{Timestamp: from.Add(time.Minute), Value: value * 2},
+		},
+	}}, nil
+}
+
 func usageClient(cpuPoints, ramPoints float64) fakeClient {
 	return func(query string) ([]Sample, error) {
 		switch {
@@ -294,5 +312,33 @@ func TestEngineAppliesClusterLabel(t *testing.T) {
 			!strings.Contains(query, `cluster="prod-eu"`) {
 			t.Errorf("query missing cluster selector: %s", query)
 		}
+	}
+}
+
+func TestEngineSeriesInfersNamespaceAndAggregatesWorkload(t *testing.T) {
+	engine := NewEngine(fakeRangeClient{fakeClient: usageClient(200, 200)}, "k3s", "")
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	series, err := engine.Series(context.Background(), Options{
+		From: from,
+		To:   from.Add(time.Hour),
+		Step: time.Minute,
+	}, "", "web", "")
+	if err != nil {
+		t.Fatalf("Series: %v", err)
+	}
+	if series.Namespace != "default" {
+		t.Fatalf("namespace = %q, want default", series.Namespace)
+	}
+	if series.Workload != "web" || series.Pods != 1 {
+		t.Fatalf("unexpected series metadata: %+v", series)
+	}
+	if len(series.CPU) != 2 || len(series.RAM) != 2 {
+		t.Fatalf("points = cpu %d ram %d, want 2 each", len(series.CPU), len(series.RAM))
+	}
+	if series.CPU[1].Value != 1 || series.RAM[0].Value != 128*1024*1024 {
+		t.Fatalf("unexpected point values: cpu=%+v ram=%+v", series.CPU, series.RAM)
+	}
+	if series.Step != "1m" {
+		t.Fatalf("step = %q", series.Step)
 	}
 }

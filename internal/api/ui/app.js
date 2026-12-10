@@ -61,6 +61,7 @@
   let actionPreviewData = null;
   let actionRequest = 0;
   let actionKRR = null;
+  let actionKRRSeries = null;
   let actionKRRRequest = 0;
   let historyRequest = 0;
   let deliveryByScope = new Map();
@@ -130,6 +131,7 @@
     try { localStorage.setItem(THEME_KEY, theme); } catch (err) { /* ignore */ }
     drawChart(lastChartRows);
     if (krrData) drawKRRCharts(krrData.recommendations || []);
+    if (actionKRRSeries) drawActionKRRSeries();
     if ($("history-chart")) {
       drawHistoryChart();
       drawHistoryDonut();
@@ -190,6 +192,11 @@
 
   function formatCores(value) {
     return Number(value || 0).toFixed(2);
+  }
+
+  function formatCoresFine(value) {
+    const n = Number(value || 0);
+    return n >= 0.1 ? n.toFixed(2) : n.toFixed(3);
   }
 
   function formatEnergy(value) {
@@ -3332,10 +3339,11 @@
     }
     body.innerHTML = rows.map(function (row, index) {
       const rowHours = Number(row.coverageHours || hours) || hours;
-      const managed = deliveryManagedFor(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload);
-      const canAct = !!(row.groups && row.groups.workload && (row.groups.cluster || state.cluster || managed.length));
+      const rowCluster = row.groups.cluster || fallbackCluster();
+      const managed = deliveryManagedFor(rowCluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload);
+      const canAct = !!(row.groups && row.groups.workload && rowCluster);
       const badges = deliveryBadgesHTML("efficiency", index, managed);
-      const status = podStatusHTML(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload);
+      const status = podStatusHTML(rowCluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload);
       const actionCell = canAct
         ? '<span class="row-actions"><button class="ghost mini history-btn" type="button" data-history-source="efficiency" data-history-idx="' + index + '">History</button><button class="ghost mini act-btn" type="button" data-act-source="efficiency" data-act-idx="' + index + '">Act</button></span>'
         : '<span class="dim" title="Group by cluster + workload to act">—</span>';
@@ -4673,7 +4681,7 @@
     else if (source === "eco") row = lastEcoRows[index];
     else row = lastEfficiencyRows[index];
     if (!row || !row.groups) return [];
-    return deliveryManagedFor(row.groups.cluster || state.cluster, row.groups.namespace, row.groups.workload_kind, row.groups.workload);
+    return deliveryManagedFor(row.groups.cluster || fallbackCluster(), row.groups.namespace, row.groups.workload_kind, row.groups.workload);
   }
 
   function podStatusFor(cluster, namespace, kind, name) {
@@ -4813,7 +4821,7 @@
     if (!cpu && hours > 0) cpu = Number(row.cpuUsageHours || 0) / hours * 1.2;
     if (!ram && hours > 0) ram = Number(row.ramUsageByteHours || 0) / hours * 1.2;
     return {
-      cluster: row.groups.cluster || state.cluster || "",
+      cluster: row.groups.cluster || fallbackCluster(),
       namespace: row.groups.namespace || "",
       workload: row.groups.workload,
       kind: row.groups.workload_kind || "",
@@ -4961,14 +4969,13 @@
       return;
     }
     actionRequest += 1;
-    const request = actionRequest;
     actionState = target;
     actionPreviewData = null;
     prepareActionKRR();
     $("action-modal").hidden = false;
     document.body.classList.add("action-open");
     $("action-title").textContent = target.workload;
-    $("action-sub").textContent = [target.cluster, target.namespace, target.kind].filter(Boolean).join(" · ");
+    $("action-sub").textContent = actionSubtitle(target);
     $("action-status").className = "action-status";
     $("action-status").textContent = "Resolving workload…";
     $("action-configure-row").hidden = true;
@@ -4989,6 +4996,24 @@
     $("action-cpu").value = target.cpu > 0 ? target.cpu.toFixed(3) : "";
     $("action-ram").value = target.ram > 0 ? Math.max(1, Math.round(target.ram / (1024 * 1024))) : "";
     updateActionGains();
+    refreshActionPreview();
+    if (!target.namespace) loadActionKRR();
+  }
+
+  function actionSubtitle(target) {
+    return [target.cluster, target.namespace, target.kind].filter(Boolean).join(" · ");
+  }
+
+  function syncActionSubtitle() {
+    if (!actionState) return;
+    $("action-sub").textContent = actionSubtitle(actionState);
+  }
+
+  function refreshActionPreview() {
+    if (!actionState) return;
+    const target = actionState;
+    const request = ++actionRequest;
+    setActionStatus("Resolving workload…", false);
     setActionBusy(true);
     const params = new URLSearchParams({
       cluster: target.cluster,
@@ -5004,7 +5029,11 @@
       .catch(function (err) {
         if (request !== actionRequest) return;
         setActionStatus("Could not resolve this workload.", true);
-        setActionResult(false, err.message || String(err));
+        let message = err.message || String(err);
+        if (!target.namespace) {
+          message += " Namespace is unknown for this grouped row; load the KRR target to identify it, or group the table by namespace and workload.";
+        }
+        setActionResult(false, message);
       })
       .then(function () {
         if (request === actionRequest) setActionBusy(false);
@@ -5018,6 +5047,7 @@
     actionState = null;
     actionPreviewData = null;
     actionKRR = null;
+    actionKRRSeries = null;
     $("action-modal").hidden = true;
     if ($("delivery-modal").hidden && $("history-modal").hidden && $("krr-modal").hidden) document.body.classList.remove("action-open");
   }
@@ -5299,6 +5329,7 @@
   function prepareActionKRR() {
     actionKRRRequest += 1;
     actionKRR = null;
+    actionKRRSeries = null;
     const section = $("action-krr-section");
     if (section) section.hidden = false;
     const result = $("action-krr-result");
@@ -5311,6 +5342,28 @@
       button.disabled = false;
       button.textContent = "Load KRR target";
     }
+    [
+      ["action-krr-window", "krr-window"],
+      ["action-krr-percentile", "krr-percentile"],
+      ["action-krr-memory", "krr-memory"],
+      ["action-krr-points", "krr-points"]
+    ].forEach(function (pair) {
+      const from = $(pair[1]), to = $(pair[0]);
+      if (from && to) to.value = from.value;
+    });
+  }
+
+  function actionKRRParams(target) {
+    return new URLSearchParams({
+      window: $("action-krr-window") ? $("action-krr-window").value : "7d",
+      cpu_percentile: $("action-krr-percentile") ? $("action-krr-percentile").value : "95",
+      memory_buffer: $("action-krr-memory") ? $("action-krr-memory").value : "15",
+      points_required: $("action-krr-points") ? $("action-krr-points").value : "100",
+      cluster: target.cluster,
+      namespace: target.namespace,
+      workload: target.workload,
+      kind: target.kind || ""
+    });
   }
 
   async function loadActionKRR() {
@@ -5332,18 +5385,8 @@
       result.hidden = true;
       result.innerHTML = "";
     }
-    const params = new URLSearchParams({
-      window: $("krr-window") ? $("krr-window").value : "7d",
-      cpu_percentile: $("krr-percentile") ? $("krr-percentile").value : "95",
-      memory_buffer: $("krr-memory") ? $("krr-memory").value : "15",
-      points_required: $("krr-points") ? $("krr-points").value : "100",
-      cluster: target.cluster,
-      namespace: target.namespace,
-      workload: target.workload,
-      kind: target.kind || ""
-    });
     try {
-      const data = await fetchJSON("/api/v1/recommendations/krr?" + params.toString());
+      const data = await fetchJSON("/api/v1/recommendations/krr?" + actionKRRParams(target).toString());
       if (request !== actionKRRRequest) return;
       const rows = data.recommendations || [];
       const row = rows.find(function (entry) {
@@ -5356,8 +5399,26 @@
         }
         return;
       }
+      let inferred = false;
+      if (!actionState.namespace && row.namespace) {
+        actionState.namespace = row.namespace;
+        inferred = true;
+      }
+      if (!actionState.kind && row.workloadKind) {
+        actionState.kind = row.workloadKind;
+        inferred = true;
+      }
+      if (!actionState.cluster && row.cluster) {
+        actionState.cluster = row.cluster;
+        inferred = true;
+      }
+      if (inferred) {
+        syncActionSubtitle();
+        refreshActionPreview();
+      }
       actionKRR = row;
-      renderActionKRR(row);
+      actionKRRSeries = data.series && (!data.series.cluster || data.series.cluster === actionState.cluster) ? data.series : null;
+      renderActionKRR(row, data);
     } catch (err) {
       if (request !== actionKRRRequest) return;
       if (result) {
@@ -5372,29 +5433,244 @@
     }
   }
 
-  function renderActionKRR(row) {
+  function formatActionRange(from, to) {
+    if (!from || !to) return "";
+    const format = function (value) {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "";
+      return date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    };
+    return format(from) + " → " + format(to);
+  }
+
+  function seriesPeak(points) {
+    let max = 0;
+    (points || []).forEach(function (point) {
+      const value = Number(point.v || 0);
+      if (value > max) max = value;
+    });
+    return max;
+  }
+
+  function actionKRRStat(label, value) {
+    return '<div class="action-krr-stat"><span>' + esc(label) + '</span><strong>' + value + '</strong></div>';
+  }
+
+  function renderActionKRR(row, data) {
     const result = $("action-krr-result");
     if (!result) return;
-    const cpu = row.krrCpuAvailable ? formatCores(row.krrCpuCores) : "—";
-    let ram = row.krrRamAvailable ? esc(formatBytes(row.krrRamBytes)) : "—";
+    const cpu = row.krrCpuAvailable ? formatCoresFine(row.krrCpuCores) : "—";
+    let ram = row.krrRamAvailable ? formatBytes(row.krrRamBytes) : "—";
     if (row.krrOomKilled) {
       ram += ' <span class="krr-oom" title="OOMKilled detected; RAM target includes a VPA-style bump">OOM</span>';
     }
     const canUse = row.krrCpuAvailable || row.krrRamAvailable;
+    const series = actionKRRSeries;
+    const hasSeries = !!(series && ((series.cpu || []).length || (series.ram || []).length));
+    const range = [];
+    if (data) {
+      const span = formatActionRange(data.from, data.to);
+      if (span) range.push("Range " + span);
+      if (data.step) range.push("step " + data.step);
+      if (data.cpuPercentile) range.push("CPU p" + Number(data.cpuPercentile).toFixed(0));
+      if (data.memoryBufferPercent != null) range.push("RAM +" + Number(data.memoryBufferPercent).toFixed(0) + "%");
+      if (data.pointsRequired) range.push("min " + Number(data.pointsRequired).toFixed(0) + " points");
+      if (data.oomBumpUpRatio) range.push("OOM ×" + Number(data.oomBumpUpRatio).toFixed(2));
+    }
+    const peakCPU = hasSeries ? seriesPeak(series.cpu) : 0;
+    const peakRAM = hasSeries ? seriesPeak(series.ram) : 0;
+    const warnings = (data && data.warnings) || [];
+    const seriesNote = !hasSeries && warnings.length
+      ? '<span class="action-krr-note">Time series unavailable: ' + esc(warnings[warnings.length - 1]) + '</span>'
+      : "";
     const oomNote = row.krrOomKilled
-      ? '<span class="action-krr-note">OOMKilled detected: KRR RAM uses max(request or peak + 100Mi, usage × 1.2).</span>'
+      ? '<span class="action-krr-note">OOMKilled detected: KRR RAM uses max(request or peak + 100Mi, usage × OOM ratio).</span>'
+      : "";
+    const charts = hasSeries
+      ? '<div class="action-krr-charts">' +
+          '<section class="krr-chart-card"><div class="krr-chart-head"><h3>CPU usage over time</h3><span class="panel-meta">cores</span></div><div class="krr-chart-wrap"><canvas id="action-krr-cpu-chart" aria-label="CPU usage, current request, KRR and OpenCost targets over time"></canvas></div></section>' +
+          '<section class="krr-chart-card"><div class="krr-chart-head"><h3>RAM usage over time</h3><span class="panel-meta">working set</span></div><div class="krr-chart-wrap"><canvas id="action-krr-ram-chart" aria-label="RAM usage, current request, KRR and OpenCost targets over time"></canvas></div></section>' +
+        '</div>'
       : "";
     result.hidden = false;
     result.innerHTML =
-      '<span>KRR CPU <strong>' + esc(cpu) + '</strong></span>' +
-      '<span>KRR RAM <strong>' + ram + '</strong></span>' +
-      '<span>Match <strong>' + esc(krrMatchLabel(row.match || "missing")) + '</strong></span>' +
-      oomNote +
-      '<span class="action-krr-actions"><button class="ghost mini" id="action-krr-use" type="button"' +
+      '<div class="action-krr-range">' + range.map(function (item) { return '<span>' + esc(item) + '</span>'; }).join("") + '</div>' +
+      '<div class="action-krr-summary">' +
+        actionKRRStat("KRR target", "CPU " + esc(cpu) + " · RAM " + ram) +
+        actionKRRStat("Current request", "CPU " + esc(formatCoresFine(row.currentCpuCores)) + " · RAM " + esc(formatBytes(row.currentRamBytes))) +
+        actionKRRStat("OpenCost target", "CPU " + esc(formatCoresFine(row.openCostTargetCpuCores)) + " · RAM " + esc(formatBytes(row.openCostTargetRamBytes))) +
+        (hasSeries ? actionKRRStat("Observed peak", "CPU " + esc(formatCoresFine(peakCPU)) + " · RAM " + esc(formatBytes(peakRAM))) : "") +
+        actionKRRStat("Data", esc(String(Number(row.krrPods || 0))) + " pods · " + esc(String(Number(row.krrContainers || 0))) + " containers") +
+        actionKRRStat("Match", esc(krrMatchLabel(row.match || "missing"))) +
+      '</div>' +
+      charts +
+      (seriesNote || oomNote ? '<div class="action-krr-note">' + seriesNote + oomNote + '</div>' : "") +
+      '<div class="action-krr-actions"><button class="ghost mini" id="action-krr-use" type="button"' +
       (canUse ? "" : " disabled") + '>Use KRR targets</button>' +
-      '<span class="action-krr-note">Only fills the fields; Apply requests is still required.</span></span>';
+      '<span class="action-krr-note">Only fills the fields; Apply requests is still required.</span></div>';
     const use = $("action-krr-use");
     if (use) use.addEventListener("click", useActionKRR);
+    if (hasSeries) requestAnimationFrame(drawActionKRRSeries);
+  }
+
+  function drawActionKRRSeries() {
+    const series = actionKRRSeries;
+    const row = actionKRR;
+    if (!series || !row) return;
+    drawActionKRRChart("action-krr-cpu-chart", series.cpu || [], {
+      current: Number(row.currentCpuCores || 0),
+      krr: row.krrCpuAvailable ? Number(row.krrCpuCores || 0) : 0,
+      openCost: Number(row.openCostTargetCpuCores || 0),
+      format: formatCoresFine
+    });
+    drawActionKRRChart("action-krr-ram-chart", series.ram || [], {
+      current: Number(row.currentRamBytes || 0),
+      krr: row.krrRamAvailable ? Number(row.krrRamBytes || 0) : 0,
+      openCost: Number(row.openCostTargetRamBytes || 0),
+      format: formatBytes
+    });
+  }
+
+  function actionChartTime(ms) {
+    return new Date(ms).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+
+  function drawActionKRRChart(canvasId, rawPoints, config) {
+    const canvas = $(canvasId);
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 20 || rect.height < 20) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    const light = currentTheme() === "light";
+    const colors = {
+      text: light ? "#5a6b60" : "#5d7085",
+      grid: light ? "rgba(23,62,46,0.10)" : "rgba(148,163,184,0.10)",
+      usage: light ? "#2563eb" : "#60a5fa",
+      current: light ? "#94a3b8" : "#475569",
+      krr: light ? "#d97706" : "#fbbf24",
+      openCost: light ? "#0f9e86" : "#2dd4bf"
+    };
+    const points = (rawPoints || []).map(function (point) {
+      return { t: Number(point.t || 0) * 1000, v: Number(point.v || 0) };
+    }).filter(function (point) {
+      return Number.isFinite(point.t) && Number.isFinite(point.v);
+    });
+    if (!points.length) {
+      ctx.fillStyle = colors.text;
+      ctx.font = "11px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("No samples for this metric", rect.width / 2, rect.height / 2);
+      return;
+    }
+    const targets = [
+      { label: "req", value: Number(config.current || 0), color: colors.current, dash: [5, 4] },
+      { label: "KRR", value: Number(config.krr || 0), color: colors.krr, dash: [7, 4] },
+      { label: "OpenCost", value: Number(config.openCost || 0), color: colors.openCost, dash: [2, 4] }
+    ].filter(function (target) { return target.value > 0; });
+    let max = 0;
+    points.forEach(function (point) { max = Math.max(max, point.v); });
+    targets.forEach(function (target) { max = Math.max(max, target.value); });
+    max = max || 1;
+    max *= 1.12;
+    const pad = { l: 58, r: 50, t: 28, b: 22 };
+    const w = rect.width - pad.l - pad.r;
+    const h = rect.height - pad.t - pad.b;
+    const timeMin = points[0].t;
+    const timeMax = points[points.length - 1].t;
+    const timeSpan = timeMax - timeMin || 1;
+    const xAt = function (timestamp) {
+      return pad.l + ((timestamp - timeMin) / timeSpan) * w;
+    };
+    const yAt = function (value) {
+      return pad.t + h - (Math.max(0, Math.min(max, value)) / max) * h;
+    };
+    ctx.font = "9px ui-monospace, monospace";
+    ctx.textBaseline = "middle";
+    const ticks = 4;
+    for (let i = 0; i <= ticks; i++) {
+      const value = max * (1 - i / ticks);
+      const y = pad.t + (h * i) / ticks;
+      ctx.strokeStyle = colors.grid;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + w, y);
+      ctx.stroke();
+      ctx.fillStyle = colors.text;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(config.format(value), pad.l - 6, y);
+    }
+    ctx.textBaseline = "top";
+    ctx.textAlign = "center";
+    [0, Math.floor((points.length - 1) / 2), points.length - 1].forEach(function (index, position) {
+      const x = xAt(points[index].t);
+      const alignment = position === 0 ? "left" : (position === 2 ? "right" : "center");
+      ctx.textAlign = alignment;
+      ctx.fillStyle = colors.text;
+      ctx.fillText(actionChartTime(points[index].t), x, pad.t + h + 4);
+    });
+    const line = function () {
+      ctx.beginPath();
+      points.forEach(function (point, index) {
+        const x = xAt(point.t), y = yAt(point.v);
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+    };
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(xAt(points[0].t), pad.t + h);
+    points.forEach(function (point) { ctx.lineTo(xAt(point.t), yAt(point.v)); });
+    ctx.lineTo(xAt(points[points.length - 1].t), pad.t + h);
+    ctx.closePath();
+    ctx.globalAlpha = 0.12;
+    ctx.fillStyle = colors.usage;
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = colors.usage;
+    ctx.lineWidth = 1.8;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    line();
+    ctx.stroke();
+    targets.forEach(function (target) {
+      const y = yAt(target.value);
+      ctx.save();
+      ctx.strokeStyle = target.color;
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash(target.dash);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + w, y);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = target.color;
+      ctx.font = "8.5px ui-monospace, monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(config.format(target.value), pad.l + w + 4, y);
+    });
+    const legend = [{ label: "usage", color: colors.usage }].concat(targets.map(function (target) {
+      return { label: target.label, color: target.color };
+    }));
+    let legendX = pad.l;
+    ctx.font = "9px ui-monospace, monospace";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    legend.forEach(function (item) {
+      ctx.fillStyle = item.color;
+      ctx.fillRect(legendX, 9, 8, 8);
+      ctx.fillStyle = colors.text;
+      ctx.fillText(item.label, legendX + 12, 13);
+      legendX += 12 + ctx.measureText(item.label).width + 12;
+    });
   }
 
   function useActionKRR() {
@@ -5916,6 +6192,7 @@
       drawChart(lastChartRows);
       redrawBubbles();
       if (krrData) drawKRRCharts(krrData.recommendations || []);
+      if (actionKRRSeries) drawActionKRRSeries();
       if (state.view === "history") {
         drawHistoryChart();
         drawHistoryDonut();

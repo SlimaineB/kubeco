@@ -86,6 +86,7 @@ func (r *Resolver) Resolve(ctx context.Context, cluster, namespace, workload, ki
 	if r == nil {
 		return nil, fmt.Errorf("argoCD integration is not configured")
 	}
+	kind = canonicalWorkloadKind(kind)
 	if err := r.ensure(ctx); err != nil {
 		return nil, err
 	}
@@ -120,6 +121,23 @@ func (r *Resolver) Resolve(ctx context.Context, cluster, namespace, workload, ki
 	}
 	out := preferred
 	return &out, nil
+}
+
+func canonicalWorkloadKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "deployment":
+		return "Deployment"
+	case "statefulset":
+		return "StatefulSet"
+	case "daemonset":
+		return "DaemonSet"
+	case "pod":
+		return "Pod"
+	case "rollout":
+		return "Rollout"
+	default:
+		return strings.TrimSpace(kind)
+	}
 }
 
 func (r *Resolver) ensure(ctx context.Context) error {
