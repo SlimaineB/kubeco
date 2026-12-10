@@ -3114,6 +3114,7 @@
       const scope = b.scopeType === "global" ? "all clusters" : b.scopeType + " · " + b.scopeValue;
       const amount = Number(b.amount || 0);
       const spent = Number(b.spent || 0);
+      const remaining = amount - spent;
       const ratio = Math.max(0, Number(b.ratio || 0));
       const projected = Number(b.projected == null ? spent : b.projected);
       const projectedRatio = Math.max(0, Number(b.projectedRatio || 0));
@@ -3128,29 +3129,35 @@
       const warnPct = Math.round(warnRatio * 100);
       const end = budgetDateLabel(b.periodEnd);
       const elapsedPct = Math.round(Math.max(0, Math.min(1, Number(b.elapsedRatio || 0))) * 100);
-      const projection = b.period === "rolling30d"
-        ? "Rolling 30d · spent to date · no forward projection"
-        : "At this pace: " + money(projected, false, b.currency) + " of " + money(amount, false, b.currency) + " (" + (projectedRatio * 100).toFixed(0) + "%) by " + end + " · " + elapsedPct + "% of period elapsed";
+      const periodNoun = b.period === "daily" ? "day" : (b.period === "monthly" ? "month" : "period");
+      const side = remaining < 0
+        ? '<span class="li-amount over">' + esc(money(-remaining, false, b.currency)) + ' over</span>'
+        : '<span class="li-amount left">' + esc(money(remaining, false, b.currency)) + ' left</span>';
+      let projection;
+      if (b.period === "rolling30d") {
+        projection = "Spent to date · rolling 30-day window · no forecast";
+      } else {
+        projection = "Forecast: " + money(projected, false, b.currency) + " by " + end + " (" + (projectedRatio * 100).toFixed(0) + "% of budget) · " + elapsedPct + "% of " + periodNoun + " elapsed";
+      }
       return '<div class="list-item budget-item">' +
         '<div class="li-main">' +
         '<div class="li-title">' + esc(b.name) +
         ' <span class="badge ' + esc(status) + '">' + esc(statusLabel) + '</span>' +
-        ' <span class="badge">' + esc(b.period) + '</span>' +
-        ' <span class="badge">warn ' + warnPct + '%</span></div>' +
-        '<div class="li-sub">' + esc(scope) + ' · ' + esc(money(spent, false, b.currency)) + ' / ' + esc(money(amount, false, b.currency)) + ' · ' + (ratio * 100).toFixed(0) + '%</div>' +
-        '<div class="budget-track" title="' + esc((ratio * 100).toFixed(1) + "% spent") + '">' +
+        ' <span class="badge">' + esc(b.period) + '</span></div>' +
+        '<div class="li-sub"><b>' + esc(money(spent, false, b.currency)) + '</b> of ' + esc(money(amount, false, b.currency)) + ' spent · ' + esc(scope) + ' · ' + (ratio * 100).toFixed(0) + '%</div>' +
+        '<div class="budget-track" title="' + esc((ratio * 100).toFixed(1) + "% spent · warning at " + warnPct + '% (' + money(amount * warnRatio, false, b.currency) + ')') + '">' +
         '<div class="budget-fill ' + esc(status) + '" style="width:' + width.toFixed(1) + '%"></div>' +
-        (showProjection ? '<span class="budget-proj' + (projectedOver ? ' over' : '') + '" style="left:' + projectedWidth.toFixed(1) + '%" title="At this pace: ' + esc((projectedRatio * 100).toFixed(0)) + '% of budget"></span>' : '') +
+        '<span class="budget-warn" style="left:' + (warnRatio * 100).toFixed(1) + '%" title="Warning at ' + warnPct + '% · ' + esc(money(amount * warnRatio, false, b.currency)) + '"></span>' +
+        (showProjection ? '<span class="budget-proj' + (projectedOver ? ' over' : '') + '" style="left:' + projectedWidth.toFixed(1) + '%" title="Forecast: ' + esc((projectedRatio * 100).toFixed(0)) + '% of budget"></span>' : '') +
         '</div>' +
-        '<div class="li-sub budget-projection' + (projectedOver ? ' over' : '') + '" title="Linear projection from spend so far and elapsed time in the current period. Not a forecast.">' + esc(projection) + '</div>' +
+        '<div class="li-sub budget-projection' + (projectedOver ? ' over' : '') + '" title="Linear forecast from spend so far and elapsed time in the current period. Not an actual forecast model.">' + esc(projection) + '</div>' +
         '</div>' +
         '<div class="li-side">' +
-        '<span class="li-amount">' + esc(money(amount, false, b.currency)) + '</span>' +
+        side +
         '<button class="icon-btn" data-del="' + esc(b.id) + '" title="Delete budget" aria-label="Delete budget">×</button>' +
         '</div></div>';
     }).join("");
   }
-
   function renderAlerts(alerts) {
     $("alert-count").textContent = alerts.length + " recent";
     const list = $("alert-list");

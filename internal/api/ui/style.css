@@ -743,7 +743,17 @@ select option { background: #0d151d; }
   opacity: 0.75;
 }
 .budget-proj.over { background: var(--err); opacity: 1; }
+.budget-warn {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--warn);
+  opacity: 0.9;
+}
 .budget-projection.over { color: var(--err); }
+.li-amount.over { color: var(--err); }
+.li-amount.left { color: var(--ok); }
 .badge {
   font-size: 10px;
   text-transform: uppercase;
