@@ -1045,6 +1045,56 @@
       '</span>';
   }
 
+  const CLIENT_PAGERS = {};
+
+  function hideClientPager(name) {
+    const el = $(name + "-pager");
+    if (el) { el.hidden = true; el.innerHTML = ""; }
+  }
+
+  function ensureClientPager(name, anchor) {
+    let el = $(name + "-pager");
+    if (el) return el;
+    if (!anchor || !anchor.parentNode) return null;
+    el = document.createElement("div");
+    el.className = "table-pager";
+    el.id = name + "-pager";
+    anchor.parentNode.insertBefore(el, anchor.nextSibling);
+    return el;
+  }
+
+  function paginateClient(name, anchor, rows, render) {
+    const limit = 10;
+    const pager = ensureClientPager(name, anchor);
+    const total = rows.length;
+    if (!CLIENT_PAGERS[name]) CLIENT_PAGERS[name] = { offset: 0, limit: limit };
+    const p = CLIENT_PAGERS[name];
+    p.rows = rows;
+    p.render = render;
+    p.anchor = anchor;
+    p.limit = limit;
+    if (total <= limit) {
+      p.offset = 0;
+      if (pager) { pager.hidden = true; pager.innerHTML = ""; }
+      render(rows);
+      return;
+    }
+    if (p.offset >= total) p.offset = Math.max(0, Math.floor((total - 1) / limit) * limit);
+    if (pager) {
+      pager.hidden = false;
+      const start = p.offset + 1;
+      const end = Math.min(p.offset + limit, total);
+      const page = Math.floor(p.offset / limit) + 1;
+      const pages = Math.ceil(total / limit);
+      pager.innerHTML = '<span>' + start + '–' + end + ' of ' + total + ' · page ' + page + '/' + pages + '</span>' +
+        '<span class="pager-buttons">' +
+        '<button class="pager-btn" type="button" data-client-pager="' + name + '" data-dir="-1"' + (p.offset <= 0 ? " disabled" : "") + '>Prev</button>' +
+        '<button class="pager-btn" type="button" data-client-pager="' + name + '" data-dir="1"' + (end >= total ? " disabled" : "") + '>Next</button>' +
+        '</span>';
+    }
+    render(rows.slice(p.offset, p.offset + limit));
+  }
+
   function renderSortHeaders(name) {
     const table = TABLES[name];
     document.querySelectorAll('[data-sort-table="' + name + '"]').forEach(function (th) {
@@ -1081,6 +1131,15 @@
         const direction = Number(pager.dataset.dir || 0);
         table.offset = Math.max(0, table.offset + direction * table.limit);
         refresh();
+        return;
+      }
+      const clientPager = event.target.closest("[data-client-pager]");
+      if (clientPager) {
+        const name = clientPager.dataset.clientPager;
+        const p = CLIENT_PAGERS[name];
+        if (!p) return;
+        p.offset = Math.max(0, p.offset + Number(clientPager.dataset.dir || 0) * p.limit);
+        paginateClient(name, p.anchor, p.rows, p.render);
       }
     });
   }
@@ -1458,7 +1517,7 @@
   }
 
   async function loadLabelConfig() {
-    const params = new URLSearchParams({ window: state.window, limit: "200", includeHidden: "true" });
+    const params = new URLSearchParams({ window: state.window, limit: "500", includeHidden: "true" });
     if (state.cluster) params.set("cluster", state.cluster);
     const data = await Promise.all([
       fetchJSON("/api/v1/settings/labels"),
@@ -1514,8 +1573,10 @@
     if (body) {
       if (!keys.length) {
         body.innerHTML = '<tr><td colspan="4" class="empty">No labels discovered for this window.</td></tr>';
+        hideClientPager("labels");
       } else {
-        body.innerHTML = keys.map(function (key) {
+        paginateClient("labels", body.closest(".table-wrap"), keys, function (pageKeys) {
+        body.innerHTML = pageKeys.map(function (key) {
           const canonical = aliasCanonicalFor(key.key);
           let stateCell = '<span class="state-badge visible">visible</span>';
           let action = '<button class="ghost mini" type="button" data-toggle-label="' + esc(key.key) + '">Hide</button>';
@@ -1533,6 +1594,7 @@
             '<td class="label-state">' + stateCell + action + '</td>' +
             '</tr>';
         }).join("");
+        });
       }
     }
     setText("labels-count", keys.length + " keys");
@@ -1688,8 +1750,14 @@
     const commitments = state.savingsSettings.commitments || [];
     if (!commitments.length) {
       list.innerHTML = '<div class="empty">No savings plans yet — add one above.</div>';
+      const pager = $("commitments-pager");
+      if (pager) { pager.hidden = true; pager.innerHTML = ""; }
     } else {
-      list.innerHTML = commitments.map(function (c, index) {
+      const entries = commitments.map(function (c, index) { return { c: c, index: index }; });
+      paginateClient("commitments", list, entries, function (pageEntries) {
+      list.innerHTML = pageEntries.map(function (entry) {
+        const c = entry.c;
+        const index = entry.index;
         const active = commitmentIsActive(c);
         const status = active ? "active" : (c.enabled ? "scheduled" : "disabled");
         const dates = [c.startDate, c.endDate].filter(Boolean).join(" → ") || "no end date";
@@ -1704,6 +1772,7 @@
           '<button class="ghost mini danger" type="button" data-remove-commitment="' + index + '">Remove</button>' +
           '</div>';
       }).join("");
+      });
     }
     setText("commitments-count", commitments.length + " configured");
   }
@@ -1997,9 +2066,11 @@
     if (!list) return;
     if (!schedules.length) {
       list.innerHTML = '<div class="empty">No workload schedules configured. Open a workload and use Act → Schedule to add one.</div>';
+      hideClientPager("schedules");
       return;
     }
-    list.innerHTML = schedules.map(function (schedule) {
+    paginateClient("schedules", list, schedules, function (pageSchedules) {
+    list.innerHTML = pageSchedules.map(function (schedule) {
       const days = (schedule.operatingDays || []).map(dayLabel).join(", ") || "—";
       let status = "disabled · will not run";
       if (schedule.enabled) {
@@ -2025,6 +2096,7 @@
         '</div>' +
         '</div>';
     }).join("");
+    });
   }
 
   function browserTimezone() {
@@ -3108,9 +3180,11 @@
     const list = $("budget-list");
     if (!budgets.length) {
       list.innerHTML = '<div class="empty">No budgets yet. Add one above to start tracking.</div>';
+      hideClientPager("budgets");
       return;
     }
-    list.innerHTML = budgets.map(function (b) {
+    paginateClient("budgets", list, budgets, function (pageBudgets) {
+    list.innerHTML = pageBudgets.map(function (b) {
       const scope = b.scopeType === "global" ? "all clusters" : b.scopeType + " · " + b.scopeValue;
       const amount = Number(b.amount || 0);
       const spent = Number(b.spent || 0);
@@ -3157,15 +3231,18 @@
         '<button class="icon-btn" data-del="' + esc(b.id) + '" title="Delete budget" aria-label="Delete budget">×</button>' +
         '</div></div>';
     }).join("");
+    });
   }
   function renderAlerts(alerts) {
     $("alert-count").textContent = alerts.length + " recent";
     const list = $("alert-list");
     if (!alerts.length) {
       list.innerHTML = '<div class="empty">No alerts fired. All budgets within range.</div>';
+      hideClientPager("alerts");
       return;
     }
-    list.innerHTML = alerts.map(function (a) {
+    paginateClient("alerts", list, alerts, function (pageAlerts) {
+    list.innerHTML = pageAlerts.map(function (a) {
       const fired = new Date(a.firedAt);
       const when = Number.isFinite(fired.getTime()) ? fired.toLocaleString() : "";
       return '<div class="list-item">' +
@@ -3176,6 +3253,7 @@
         '<div class="li-side"><span class="li-amount">' + esc(money(a.spent)) + ' / ' + esc(money(a.amount)) + '</span></div>' +
         '</div>';
     }).join("");
+    });
   }
 
   function renderEfficiency(data) {
@@ -3413,8 +3491,11 @@
     if (pvBody) {
       if (!pvWaste.length) {
         pvBody.innerHTML = '<tr><td colspan="5" class="empty">No unmounted PVCs in this window.</td></tr>';
+        const pager = $("savingsPv-pager");
+        if (pager) { pager.hidden = true; pager.innerHTML = ""; }
       } else {
-        pvBody.innerHTML = pvWaste.map(function (volume) {
+        paginateClient("savingsPv", pvBody.closest(".table-wrap"), pvWaste, function (pageWaste) {
+        pvBody.innerHTML = pageWaste.map(function (volume) {
           return '<tr>' +
             '<td><span class="cell-name">' + esc(volume.claimName) + '</span></td>' +
             '<td class="dim">' + esc(volume.namespace) + '</td>' +
@@ -3423,6 +3504,7 @@
             '<td class="num waste-col">' + esc(money(volume.monthlyCost)) + '</td>' +
             '</tr>';
         }).join("");
+        });
       }
     }
     const commitments = data.commitments || [];
@@ -3431,8 +3513,11 @@
     if (commitmentsBody) {
       if (!commitments.length) {
         commitmentsBody.innerHTML = '<tr><td colspan="6" class="empty">No savings plans configured. Add one in Config → Savings plans.</td></tr>';
+        const pager = $("savingsCommitments-pager");
+        if (pager) { pager.hidden = true; pager.innerHTML = ""; }
       } else {
-        commitmentsBody.innerHTML = commitments.map(function (c) {
+        paginateClient("savingsCommitments", commitmentsBody.closest(".table-wrap"), commitments, function (pageCommitments) {
+        commitmentsBody.innerHTML = pageCommitments.map(function (c) {
           const dates = [c.startDate, c.endDate].filter(Boolean).join(" → ") || "no end date";
           const scope = c.scopeType === "global" ? "global" : c.scopeType + " · " + (c.scopeValue || "");
           return '<tr>' +
@@ -3444,6 +3529,7 @@
             '<td><span class="state-badge ' + (c.active ? "visible" : "hidden") + '">' + (c.active ? "active" : "inactive") + '</span></td>' +
             '</tr>';
         }).join("");
+        });
       }
     }
     const totalRows = Number(data.totalRows != null ? data.totalRows : rows.length);
@@ -3507,8 +3593,11 @@
     if (body) {
       if (!items.length) {
         body.innerHTML = '<tr><td colspan="8" class="empty">No actions recorded in this window.</td></tr>';
+        const pager = $("realized-pager");
+        if (pager) { pager.hidden = true; pager.innerHTML = ""; }
       } else {
-        body.innerHTML = items.map(function (item) {
+        paginateClient("realized", body.closest(".table-wrap"), items, function (pageItems) {
+        body.innerHTML = pageItems.map(function (item) {
           const name = [item.namespace, item.workload].filter(Boolean).join(" / ") || item.workload || "—";
           const cls = item.realizedSavings > 0 ? "mover-down" : (item.realizedSavings < 0 ? "mover-up" : "");
           const monthly = item.estimated ? money(item.monthlySavings) : '<span class="dim">—</span>';
@@ -3526,6 +3615,7 @@
             '<td><span class="tag">' + esc(String(item.status || "—").toUpperCase()) + '</span>' + reason + '</td>' +
             '</tr>';
         }).join("");
+        });
       }
     }
 
@@ -3693,8 +3783,11 @@
     if (body) {
       if (!rows.length) {
         body.innerHTML = '<tr><td colspan="10" class="empty">No comparable KRR recommendations in this window.</td></tr>';
+        const pager = $("krr-pager");
+        if (pager) { pager.hidden = true; pager.innerHTML = ""; }
       } else {
-        body.innerHTML = rows.map(function (row) {
+        paginateClient("krr", tableWrap, rows, function (pageRows) {
+        body.innerHTML = pageRows.map(function (row) {
           const name = [row.cluster, row.namespace, row.workload].filter(Boolean).join(" / ");
           const match = row.match || "missing";
           const cpuTarget = row.krrCpuAvailable ? formatCores(row.krrCpuCores) + (row.krrCpuIncrease ? " ↑" : "") : "—";
@@ -3717,6 +3810,7 @@
             '<td class="num waste-col">' + esc(row.krrCpuAvailable || row.krrRamAvailable ? money(row.krrMonthlySavings) : "—") + '</td>' +
             '</tr>';
         }).join("");
+        });
       }
     }
     const charts = $("krr-charts");
@@ -3903,7 +3997,7 @@
         fetchJSON("/api/v1/costs?" + costsParams.toString()),
         fetchJSON("/api/v1/clusters"),
         fetchJSON("/api/v1/budgets"),
-        fetchJSON("/api/v1/alerts?limit=50"),
+        fetchJSON("/api/v1/alerts?limit=500"),
         fetchJSON("/api/v1/labels?" + labelsParams.toString()),
         fetchJSON("/api/v1/delivery/workloads").catch(function () { return { enabled: false, workloads: [] }; })
       ]);
@@ -4245,7 +4339,7 @@
   }
 
   async function loadAudit() {
-    const data = await fetchJSON("/api/v1/history/actions?limit=200");
+    const data = await fetchJSON("/api/v1/history/actions?limit=1000");
     state.auditItems = data.items || [];
     renderAudit();
   }
@@ -4263,9 +4357,12 @@
     $("audit-count").textContent = items.length + " change" + (items.length === 1 ? "" : "s");
     if (!items.length) {
       body.innerHTML = '<tr><td colspan="7" class="empty">No changes recorded yet.</td></tr>';
+      const pager = $("audit-pager");
+      if (pager) { pager.hidden = true; pager.innerHTML = ""; }
       return;
     }
-    body.innerHTML = items.map(function (item) {
+    paginateClient("audit", body.closest(".table-wrap"), items, function (pageItems) {
+    body.innerHTML = pageItems.map(function (item) {
       const target = [item.cluster, item.namespace, item.kind ? item.kind + "/" + item.workload : item.workload].filter(Boolean).join(" · ");
       const title = [item.before ? "before " + item.before : "", item.after ? "after " + item.after : ""].filter(Boolean).join("\n");
       return '<tr title="' + esc(title) + '">' +
@@ -4278,6 +4375,7 @@
         '<td class="dim">' + esc(item.message || "—") + '</td>' +
         '</tr>';
     }).join("");
+    });
   }
 
   function clusterMapText(map) {
