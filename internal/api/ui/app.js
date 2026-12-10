@@ -1376,12 +1376,12 @@
   }
 
   function recommendationTypeLabel(type) {
-    return type === "abandoned" ? "idle" : type;
+    return type === "abandoned" ? "abandoned" : type;
   }
 
   function recommendationTypeTitle(type) {
     return type === "abandoned"
-      ? "Idle/abandoned workload: almost no CPU/RAM usage; its full cost is counted as savings."
+      ? "Abandoned workload: average CPU/RAM usage below the configured idle thresholds; its full cost is counted as savings."
       : "Requests exceed target usage after headroom and deadband.";
   }
 
@@ -3485,7 +3485,7 @@
     setText("savings-pv", money(data.pvWasteMonthlySavings || 0));
     const idleCpu = Number(state.savingsSettings.abandonedCpuThresholdCores || 0);
     const idleRam = Number(state.savingsSettings.abandonedRamThresholdBytes || 0);
-    setText("savings-note", "Idle/abandoned = average CPU usage below " + idleCpu.toFixed(3) + " cores and RAM usage below " + formatBytes(idleRam) + " over observed data in the selected window. Its full cost is counted as savings.");
+    setText("savings-note", "Monthly potential = rightsizing + abandoned workloads + unmounted PVCs. Abandoned = average CPU usage below " + idleCpu.toFixed(3) + " cores and RAM usage below " + formatBytes(idleRam) + " over the selected window; its full cost is counted as savings. Unused cluster capacity is shown separately because a workload resize cannot reclaim it.");
     setText("savings-pv-meta", pvWaste.length + " claims · " + formatBytes(pvCapacity));
     const pvBody = $("savings-pv-body");
     if (pvBody) {

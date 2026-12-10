@@ -299,8 +299,9 @@ request hours:
 - **Monthly savings** use `monthlyHours / coverageHours` as the multiplier.
   Unmounted PVC monthly savings use
   `capacityGiB * pricePerGBHour * monthlyHours`.
-- **Savings total**: recommendations plus unmounted PVC waste. Idle monthly
-  savings is displayed separately.
+- **Savings total (monthly potential)**: rightsizing and abandoned-workload
+  recommendations plus unmounted PVC waste. Unused cluster capacity is
+  displayed separately because it is not reclaimable from a workload resize.
 - **Energy** = CPU usage hours × 0.03 kWh + RAM GB-hours × 0.005 kWh.
 - **Carbon** = energy × 0.4 kg CO2e/kWh.
 - **Water** = energy × 1.8 L/kWh.

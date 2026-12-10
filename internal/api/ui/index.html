@@ -548,10 +548,10 @@
 
       <div class="savings-pane" data-savings-panel="opportunities">
       <section class="kpi-grid">
-        <article class="kpi kpi-accent"><span class="kpi-label">Monthly potential</span><span class="kpi-value" id="savings-total">—</span><span class="kpi-sub">rightsizing + idle workloads</span></article>
-        <article class="kpi"><span class="kpi-label">Idle capacity</span><span class="kpi-value" id="savings-idle">—</span><span class="kpi-sub">monthly equivalent</span></article>
-        <article class="kpi"><span class="kpi-label">Window cost</span><span class="kpi-value" id="savings-cost">—</span><span class="kpi-sub" id="savings-window">—</span></article>
-        <article class="kpi"><span class="kpi-label">Storage savings</span><span class="kpi-value" id="savings-pv">—</span><span class="kpi-sub">unmounted PVCs · monthly</span></article>
+        <article class="kpi kpi-accent" title="Rightsizing and abandoned-workload recommendations plus unmounted PVC savings, projected monthly."><span class="kpi-label">Monthly potential</span><span class="kpi-value" id="savings-total">—</span><span class="kpi-sub">rightsizing + abandoned workloads + storage</span></article>
+        <article class="kpi" title="Monthly cost of unused cluster capacity. Shown separately; a workload resize cannot reclaim it, so it is not included in monthly potential."><span class="kpi-label">Unused cluster capacity</span><span class="kpi-value" id="savings-idle">—</span><span class="kpi-sub">monthly cost · not in potential</span></article>
+        <article class="kpi" title="Observed workload cost in the selected window."><span class="kpi-label">Window cost</span><span class="kpi-value" id="savings-cost">—</span><span class="kpi-sub" id="savings-window">—</span></article>
+        <article class="kpi" title="Monthly savings from unmounted persistent volume claims found in the selected window."><span class="kpi-label">Storage savings</span><span class="kpi-value" id="savings-pv">—</span><span class="kpi-sub">unmounted PVCs in window · monthly</span></article>
       </section>
       <section class="panel bubble-panel">
         <div class="panel-head">
