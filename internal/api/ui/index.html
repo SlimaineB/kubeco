@@ -288,7 +288,7 @@
       <div class="efficiency-pane" data-efficiency-panel="workload">
         <section class="kpi-grid">
           <article class="kpi kpi-accent"><span class="kpi-label">Non-storage waste</span><span class="kpi-value" id="eff-waste">—</span><span class="kpi-sub">workload + idle + unallocated · window</span></article>
-          <article class="kpi"><span class="kpi-label">Overall efficiency</span><span class="kpi-value" id="eff-total-eff">—</span><span class="kpi-sub" id="eff-overall-sub">all spend · idle = 0%</span></article>
+          <article class="kpi" title="Overall efficiency weighs workload cost together with idle and unallocated spend."><span class="kpi-label">Overall efficiency</span><span class="kpi-value" id="eff-total-eff">—</span><span class="kpi-sub" id="eff-overall-sub">weighted across all spend</span></article>
           <article class="kpi"><span class="kpi-label">CPU efficiency</span><span class="kpi-value" id="eff-cpu">—</span><span class="kpi-sub">requests vs usage</span></article>
           <article class="kpi"><span class="kpi-label">RAM efficiency</span><span class="kpi-value" id="eff-ram">—</span><span class="kpi-sub">requests vs usage</span></article>
           <article class="kpi"><span class="kpi-label">Idle cost</span><span class="kpi-value" id="eff-idle">—</span><span class="kpi-sub">unused capacity</span></article>
@@ -330,7 +330,7 @@
                 <tr>
                   <th class="sortable" data-sort-table="efficiency" data-sort="name">Name</th>
                   <th class="num sortable" data-sort-table="efficiency" data-sort="totalCost">Total</th>
-                  <th class="num sortable" data-sort-table="efficiency" data-sort="wasteCost">Waste</th>
+                  <th class="num sortable" data-sort-table="efficiency" data-sort="wasteCost" title="Waste cost. Idle and unallocated spend are listed as separate rows below so the totals reconcile.">Waste</th>
                   <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="cpuRequestHours" title="Average CPU requests over observed data in the selected window">CPU req avg</th>
                   <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="cpuUsageHours">CPU used</th>
                   <th class="num sortable col-detail" data-sort-table="efficiency" data-sort="ramRequestHours" title="Average RAM requests over observed data in the selected window">RAM req avg</th>
@@ -344,6 +344,7 @@
               <tbody id="efficiency-body">
                 <tr><td colspan="11" class="empty">Loading waste attribution…</td></tr>
               </tbody>
+              <tfoot id="efficiency-foot"></tfoot>
             </table>
           </div>
           <div class="table-pager" id="efficiency-pager"></div>

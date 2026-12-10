@@ -3191,7 +3191,14 @@
     setText("eff-waste", money(workloadWaste));
     const workloadEfficiency = data.workloadEfficiency != null ? data.workloadEfficiency : data.totalEfficiency;
     setEffValue("eff-total-eff", data.overallEfficiency != null ? data.overallEfficiency : data.totalEfficiency);
-    setText("eff-overall-sub", "workload " + pct(workloadEfficiency) + " · idle = 0%");
+    const totalSpend = Number(data.totalSpend || 0);
+    const idleShare = totalSpend > 0 ? Number(data.idleCost || 0) / totalSpend : 0;
+    const unallocatedShare = totalSpend > 0 ? Number(data.unallocatedCost || 0) / totalSpend : 0;
+    let overallSub = "workload " + pct(workloadEfficiency);
+    if (idleShare > 0.005) overallSub += " · idle " + pct(idleShare) + " of spend";
+    if (unallocatedShare > 0.005) overallSub += " · unallocated " + pct(unallocatedShare);
+    if (idleShare <= 0.005 && unallocatedShare <= 0.005) overallSub += " · all spend allocated";
+    setText("eff-overall-sub", overallSub);
     setEffValue("eff-cpu", data.cpuEfficiency);
     setEffValue("eff-ram", data.ramEfficiency);
     setText("eff-idle", money(data.idleCost));
@@ -3239,6 +3246,8 @@
     renderSortHeaders("efficiency");
     const body = $("efficiency-body");
     if (!body) return;
+    const foot = $("efficiency-foot");
+    if (foot) foot.innerHTML = "";
     if (!rows.length) {
       body.innerHTML = '<tr><td colspan="11" class="empty">No allocation data for this window and filter.</td></tr>';
       return;
@@ -3266,6 +3275,47 @@
         '<td class="action-cell">' + actionCell + '</td>' +
         '</tr>';
     }).join("");
+    if (foot) {
+      const cents = function (value) { return Math.round(Number(value || 0) * 100) / 100; };
+      const idleCost = cents(data.idleCost);
+      const unallocatedCost = cents(data.unallocatedCost);
+      const totalSpend = cents(data.totalSpend);
+      const nonStorageWaste = cents(data.nonStorageWaste);
+      const rowsSpend = rows.reduce(function (sum, row) { return sum + cents(row.totalCost); }, 0);
+      const rowsWaste = rows.reduce(function (sum, row) { return sum + cents(row.wasteCost); }, 0);
+      const allRowsVisible = rows.length >= totalRows;
+      const spendDelta = allRowsVisible ? cents(totalSpend - (rowsSpend + idleCost + unallocatedCost)) : 0;
+      const wasteDelta = allRowsVisible ? cents(nonStorageWaste - (rowsWaste + idleCost + unallocatedCost)) : 0;
+      const dashCells = '<td class="num dim col-detail">—</td><td class="num dim col-detail">—</td><td class="num dim col-detail">—</td><td class="num dim col-detail">—</td><td class="num dim">—</td><td class="num dim">—</td><td class="num dim">—</td><td class="action-cell dim">—</td>';
+      const extraRows = [];
+      if (idleCost > 0) {
+        extraRows.push('<tr class="waste-extra-row">' +
+          '<td><span class="cell-name" title="Unused capacity, not attributable to a workload">Idle capacity</span></td>' +
+          '<td class="num">' + esc(money(idleCost)) + '</td>' +
+          '<td class="num waste-col">' + esc(money(idleCost)) + '</td>' +
+          dashCells + '</tr>');
+      }
+      if (unallocatedCost > 0) {
+        extraRows.push('<tr class="waste-extra-row">' +
+          '<td><span class="cell-name" title="Spend outside workloads">Unallocated</span></td>' +
+          '<td class="num">' + esc(money(unallocatedCost)) + '</td>' +
+          '<td class="num waste-col">' + esc(money(unallocatedCost)) + '</td>' +
+          dashCells + '</tr>');
+      }
+      if (spendDelta !== 0 || wasteDelta !== 0) {
+        extraRows.push('<tr class="waste-extra-row">' +
+          '<td><span class="cell-name" title="Adjustment so the displayed rows sum to the exact total">Rounding</span></td>' +
+          '<td class="num">' + esc(money(spendDelta)) + '</td>' +
+          '<td class="num waste-col">' + esc(money(wasteDelta)) + '</td>' +
+          dashCells + '</tr>');
+      }
+      extraRows.push('<tr class="waste-total-row">' +
+        '<td title="Totals cover every row in this query, not just the current page">' + (allRowsVisible ? 'Total' : 'Total (all ' + totalRows + ' rows)') + '</td>' +
+        '<td class="num">' + esc(money(totalSpend)) + '</td>' +
+        '<td class="num waste-col">' + esc(money(nonStorageWaste)) + '</td>' +
+        dashCells + '</tr>');
+      foot.innerHTML = extraRows.join("");
+    }
   }
 
   function renderNodes(data) {
@@ -5351,7 +5401,7 @@
       const hidden = readHiddenColumns(key, headers.length);
       hidden.forEach(function (index) {
         const nth = index + 1;
-        rules.push('[data-columns="' + key + '"] thead th:nth-child(' + nth + '), [data-columns="' + key + '"] tbody td:nth-child(' + nth + '):not(.empty) { display: none; }');
+        rules.push('[data-columns="' + key + '"] thead th:nth-child(' + nth + '), [data-columns="' + key + '"] tbody td:nth-child(' + nth + '):not(.empty), [data-columns="' + key + '"] tfoot td:nth-child(' + nth + ') { display: none; }');
       });
     });
     style.textContent = rules.join("\n");

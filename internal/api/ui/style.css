@@ -743,6 +743,17 @@ select option { background: #0d151d; }
   opacity: 0.75;
 }
 .budget-proj.over { background: var(--err); opacity: 1; }
+.waste-extra-row td {
+  border-top: 1px dashed var(--line);
+  background: var(--panel-2);
+}
+.waste-extra-row .cell-name { font-style: italic; }
+.waste-total-row td {
+  border-top: 2px solid var(--line);
+  font-weight: 600;
+  background: var(--panel-2);
+}
+.waste-total-row .waste-col { color: var(--err); }
 .budget-warn {
   position: absolute;
   top: -2px;
