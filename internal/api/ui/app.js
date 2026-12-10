@@ -49,6 +49,8 @@
   let lastBreakdownRows = [];
   let lastEfficiencyRows = [];
   let lastSavingsRows = [];
+  let krrData = null;
+  let krrRequest = 0;
   let actionState = null;
   let actionRequest = 0;
   let historyRequest = 0;
@@ -117,6 +119,7 @@
     document.documentElement.setAttribute("data-theme", theme);
     try { localStorage.setItem(THEME_KEY, theme); } catch (err) { /* ignore */ }
     drawChart(lastChartRows);
+    if (krrData) drawKRRCharts(krrData.recommendations || []);
     if ($("history-chart")) {
       drawHistoryChart();
       drawHistoryDonut();
@@ -3127,6 +3130,270 @@
     }).join("");
   }
 
+
+  function openKRR() {
+    const modal = $("krr-modal");
+    if (!modal) return;
+    modal.hidden = false;
+    document.body.classList.add("action-open");
+    if (krrData) renderKRR(krrData);
+  }
+
+  function closeKRR() {
+    const modal = $("krr-modal");
+    if (!modal) return;
+    modal.hidden = true;
+    if ($("action-modal").hidden && $("delivery-modal").hidden && $("history-modal").hidden) {
+      document.body.classList.remove("action-open");
+    }
+  }
+
+  function resetKRR() {
+    krrData = null;
+    const modal = $("krr-modal");
+    if (!modal || modal.hidden) return;
+    const status = $("krr-status");
+    if (status) {
+      status.className = "action-status";
+      status.textContent = "Cluster changed. Run the cross-check again.";
+    }
+    ["krr-summary", "krr-warnings", "krr-charts", "krr-table-wrap"].forEach(function (id) {
+      const box = $(id);
+      if (box) box.hidden = true;
+    });
+    const body = $("krr-body");
+    if (body) body.innerHTML = '<tr><td colspan="10" class="empty">No cross-check yet.</td></tr>';
+  }
+
+  function setKRRRunning(running) {
+    const button = $("krr-run");
+    if (!button) return;
+    button.disabled = running;
+    button.textContent = running ? "Running…" : "Run cross-check";
+  }
+
+  async function runKRR() {
+    const request = ++krrRequest;
+    const status = $("krr-status");
+    if (status) {
+      status.className = "action-status";
+      status.textContent = "Running KRR queries against Prometheus… this can take a few seconds.";
+      status.hidden = false;
+    }
+    setKRRRunning(true);
+    const params = new URLSearchParams({
+      window: $("krr-window") ? $("krr-window").value : "7d",
+      cpu_percentile: $("krr-percentile") ? $("krr-percentile").value : "95",
+      memory_buffer: $("krr-memory") ? $("krr-memory").value : "15",
+      points_required: $("krr-points") ? $("krr-points").value : "100"
+    });
+    if (state.cluster) params.set("cluster", state.cluster);
+    try {
+      const data = await fetchJSON("/api/v1/recommendations/krr?" + params.toString());
+      if (request !== krrRequest) return;
+      krrData = data;
+      renderKRR(data);
+      if (status) {
+        const summary = data.summary || {};
+        status.className = "action-status";
+        status.textContent = "Completed · " + Number(summary.krrCovered || 0) + " of " + Number(summary.workloads || 0) +
+          " workloads matched · step " + (data.step || "—") + " · CPU p" + Number(data.cpuPercentile || 0) +
+          " · RAM +" + Number(data.memoryBufferPercent || 0) + "%" +
+          (Number(summary.oomKilled || 0) ? " · " + Number(summary.oomKilled) + " OOM bump" + (Number(summary.oomKilled) === 1 ? "" : "s") : "");
+      }
+    } catch (err) {
+      if (request !== krrRequest) return;
+      if (status) {
+        status.className = "action-status err";
+        status.textContent = err.message || String(err);
+      }
+      showError(err);
+    } finally {
+      if (request === krrRequest) setKRRRunning(false);
+    }
+  }
+
+  function krrMatchLabel(match) {
+    switch (match) {
+      case "agree": return "agree";
+      case "krr-lower": return "KRR lower";
+      case "opencost-lower": return "OpenCost lower";
+      case "mixed": return "mixed";
+      default: return "no KRR";
+    }
+  }
+
+  function renderKRR(data) {
+    state.currency = data.currency || state.currency;
+    const rows = data.recommendations || [];
+    const summary = data.summary || {};
+    const summaryBox = $("krr-summary");
+    if (summaryBox) {
+      summaryBox.hidden = false;
+      summaryBox.innerHTML =
+        '<div class="krr-stat"><span>Potential / month</span><strong>' + esc(money(data.totalMonthlySavings)) + '</strong></div>' +
+        '<div class="krr-stat"><span>KRR covered</span><strong>' + esc(Number(summary.krrCovered || 0) + " / " + Number(summary.workloads || 0)) + '</strong></div>' +
+        '<div class="krr-stat"><span>Agreement</span><strong>' + esc(Number(summary.agree || 0)) + '</strong></div>' +
+        '<div class="krr-stat"><span>KRR lower</span><strong>' + esc(Number(summary.krrLower || 0)) + '</strong></div>' +
+        '<div class="krr-stat"><span>OpenCost lower</span><strong>' + esc(Number(summary.openCostLower || 0)) + '</strong></div>' +
+        (Number(summary.oomKilled || 0) ? '<div class="krr-stat krr-stat-oom"><span>OOM bumped</span><strong>' + esc(Number(summary.oomKilled || 0)) + '</strong></div>' : '') +
+        '<div class="krr-stat"><span>Missing data</span><strong>' + esc(Number(summary.missing || 0) + (Number(summary.krrUnmatched || 0) ? " +" + Number(summary.krrUnmatched) : "")) + '</strong></div>';
+    }
+    const warningBox = $("krr-warnings");
+    const warnings = data.warnings || [];
+    if (warningBox) {
+      warningBox.hidden = !warnings.length;
+      warningBox.innerHTML = warnings.map(function (warning) {
+        return '<div>• ' + esc(warning) + '</div>';
+      }).join("");
+    }
+    const body = $("krr-body");
+    const tableWrap = $("krr-table-wrap");
+    if (tableWrap) tableWrap.hidden = !rows.length;
+    if (body) {
+      if (!rows.length) {
+        body.innerHTML = '<tr><td colspan="10" class="empty">No comparable KRR recommendations in this window.</td></tr>';
+      } else {
+        body.innerHTML = rows.map(function (row) {
+          const name = [row.cluster, row.namespace, row.workload].filter(Boolean).join(" / ");
+          const match = row.match || "missing";
+          const cpuTarget = row.krrCpuAvailable ? formatCores(row.krrCpuCores) + (row.krrCpuIncrease ? " ↑" : "") : "—";
+          let ramTarget = row.krrRamAvailable ? esc(formatBytes(row.krrRamBytes)) + (row.krrRamIncrease ? " ↑" : "") : "—";
+          if (row.krrOomKilled) {
+            ramTarget += ' <span class="krr-oom" title="OOMKilled detected; RAM target includes a VPA-style bump">OOM</span>';
+          }
+          const cpuClass = row.krrCpuIncrease ? "num krr-increase" : "num";
+          const ramClass = row.krrRamIncrease ? "num krr-increase" : "num";
+          return '<tr>' +
+            '<td><span class="cell-name">' + esc(name) + '</span></td>' +
+            '<td><span class="krr-match ' + esc(match) + '">' + esc(krrMatchLabel(match)) + '</span></td>' +
+            '<td class="num dim">' + esc(formatCores(row.currentCpuCores)) + '</td>' +
+            '<td class="num">' + esc(formatCores(row.openCostTargetCpuCores)) + '</td>' +
+            '<td class="' + cpuClass + '">' + esc(cpuTarget) + '</td>' +
+            '<td class="num dim">' + esc(formatBytes(row.currentRamBytes)) + '</td>' +
+            '<td class="num">' + esc(formatBytes(row.openCostTargetRamBytes)) + '</td>' +
+            '<td class="' + ramClass + '">' + ramTarget + '</td>' +
+            '<td class="num">' + esc(money(row.openCostMonthlySavings)) + '</td>' +
+            '<td class="num waste-col">' + esc(row.krrCpuAvailable || row.krrRamAvailable ? money(row.krrMonthlySavings) : "—") + '</td>' +
+            '</tr>';
+        }).join("");
+      }
+    }
+    const charts = $("krr-charts");
+    if (charts) charts.hidden = !rows.some(function (row) { return row.krrCpuAvailable || row.krrRamAvailable; });
+    drawKRRCharts(rows);
+  }
+
+  function drawKRRCharts(rows) {
+    const cpu = (rows || []).filter(function (row) { return row.krrCpuAvailable; });
+    const ram = (rows || []).filter(function (row) { return row.krrRamAvailable; });
+    drawKRRChart("krr-cpu-chart", cpu, "cpu");
+    drawKRRChart("krr-ram-chart", ram, "ram");
+  }
+
+  function drawKRRChart(canvasId, rows, metric) {
+    const canvas = $(canvasId);
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 20 || rect.height < 20) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    const light = currentTheme() === "light";
+    const colors = {
+      text: light ? "#5a6b60" : "#5d7085",
+      grid: light ? "rgba(23,62,46,0.10)" : "rgba(148,163,184,0.10)",
+      current: light ? "#cbd5e1" : "#334155",
+      openCost: light ? "#0f9e86" : "#2dd4bf",
+      krr: light ? "#d97706" : "#fbbf24"
+    };
+    const config = metric === "cpu"
+      ? { current: function (r) { return Number(r.currentCpuCores || 0); }, openCost: function (r) { return Number(r.openCostTargetCpuCores || 0); }, krr: function (r) { return Number(r.krrCpuCores || 0); }, format: formatCores }
+      : { current: function (r) { return Number(r.currentRamBytes || 0); }, openCost: function (r) { return Number(r.openCostTargetRamBytes || 0); }, krr: function (r) { return Number(r.krrRamBytes || 0); }, format: formatBytes };
+    const top = rows.slice().sort(function (a, b) {
+      return Number(b.potentialMonthlySavings || 0) - Number(a.potentialMonthlySavings || 0);
+    }).slice(0, 8);
+
+    if (!top.length) {
+      ctx.fillStyle = colors.text;
+      ctx.font = "11px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("No KRR data for this metric", rect.width / 2, rect.height / 2);
+      return;
+    }
+
+    const pad = { l: 142, r: 54, t: 30, b: 12 };
+    const w = rect.width - pad.l - pad.r;
+    const h = rect.height - pad.t - pad.b;
+    let max = 0;
+    for (const row of top) {
+      max = Math.max(max, config.current(row), config.openCost(row), config.krr(row));
+    }
+    max = max || 1;
+    ctx.font = "9px ui-monospace, monospace";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    const legend = [
+      { label: "current", color: colors.current },
+      { label: "OpenCost", color: colors.openCost },
+      { label: "KRR", color: colors.krr }
+    ];
+    let legendX = pad.l;
+    legend.forEach(function (item) {
+      ctx.fillStyle = item.color;
+      ctx.fillRect(legendX, 8, 8, 8);
+      ctx.fillStyle = colors.text;
+      ctx.fillText(item.label, legendX + 12, 12);
+      legendX += 12 + ctx.measureText(item.label).width + 14;
+    });
+
+    ctx.strokeStyle = colors.grid;
+    ctx.fillStyle = colors.text;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    for (let i = 0; i <= 2; i++) {
+      const gv = max * (i / 2);
+      const gx = pad.l + (i / 2) * w;
+      ctx.beginPath();
+      ctx.moveTo(gx, pad.t);
+      ctx.lineTo(gx, pad.t + h);
+      ctx.stroke();
+      ctx.fillText(config.format(gv), gx, pad.t + h + 2);
+    }
+
+    const group = h / top.length;
+    const barH = Math.max(4, Math.min(8, group * 0.22));
+    top.forEach(function (row, index) {
+      const center = pad.t + group * index + group / 2;
+      const label = [(row.namespace || ""), (row.workload || "")].filter(Boolean).join("/");
+      ctx.fillStyle = colors.text;
+      ctx.font = "9.5px ui-monospace, monospace";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label.length > 22 ? label.slice(0, 21) + "…" : label, pad.l - 8, center);
+      const values = [
+        { value: config.current(row), color: colors.current },
+        { value: config.openCost(row), color: colors.openCost },
+        { value: config.krr(row), color: colors.krr }
+      ];
+      const start = center - (barH * 3 + 4) / 2;
+      values.forEach(function (item, barIndex) {
+        const y = start + barIndex * (barH + 2);
+        const bw = Math.max(1, (item.value / max) * w);
+        ctx.fillStyle = item.color;
+        ctx.fillRect(pad.l, y, bw, barH);
+        ctx.fillStyle = colors.text;
+        ctx.font = "8.5px ui-monospace, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText(config.format(item.value), Math.min(pad.l + bw + 4, rect.width - pad.r + 2), y + barH / 2);
+      });
+    });
+  }
+
   function renderEco(data) {
     state.currency = data.currency || state.currency;
     const rows = data.rows || [];
@@ -3807,7 +4074,7 @@
 
   function closeDelivery() {
     $("delivery-modal").hidden = true;
-    if ($("action-modal").hidden && $("history-modal").hidden) document.body.classList.remove("action-open");
+    if ($("action-modal").hidden && $("history-modal").hidden && $("krr-modal").hidden) document.body.classList.remove("action-open");
   }
 
   function windowHours() {
@@ -3933,7 +4200,7 @@
   function closeHistory() {
     historyRequest += 1;
     $("history-modal").hidden = true;
-    if ($("action-modal").hidden && $("delivery-modal").hidden) document.body.classList.remove("action-open");
+    if ($("action-modal").hidden && $("delivery-modal").hidden && $("krr-modal").hidden) document.body.classList.remove("action-open");
   }
 
   function openAction(source, index) {
@@ -4007,7 +4274,7 @@
     actionRequest += 1;
     actionState = null;
     $("action-modal").hidden = true;
-    if ($("delivery-modal").hidden && $("history-modal").hidden) document.body.classList.remove("action-open");
+    if ($("delivery-modal").hidden && $("history-modal").hidden && $("krr-modal").hidden) document.body.classList.remove("action-open");
   }
 
   function setActionBusy(busy) {
@@ -4190,6 +4457,15 @@
     document.querySelectorAll("[data-history-close]").forEach(function (element) {
       element.addEventListener("click", closeHistory);
     });
+    const krrOpen = $("savings-krr-open");
+    if (krrOpen) krrOpen.addEventListener("click", openKRR);
+    const krrClose = $("krr-close");
+    if (krrClose) krrClose.addEventListener("click", closeKRR);
+    document.querySelectorAll("[data-krr-close]").forEach(function (element) {
+      element.addEventListener("click", closeKRR);
+    });
+    const krrRun = $("krr-run");
+    if (krrRun) krrRun.addEventListener("click", runKRR);
     $("action-scale").addEventListener("click", applyScale);
     $("action-rightsize").addEventListener("click", applyRightsize);
     const auditRefresh = $("audit-refresh");
@@ -4198,6 +4474,7 @@
       if (event.key === "Escape" && actionState) closeAction();
       if (event.key === "Escape" && !$("delivery-modal").hidden) closeDelivery();
       if (event.key === "Escape" && !$("history-modal").hidden) closeHistory();
+      if (event.key === "Escape" && !$("krr-modal").hidden) closeKRR();
     });
   }
 
@@ -4631,6 +4908,7 @@
 
     $("cluster").addEventListener("change", function (event) {
       state.cluster = event.target.value;
+      resetKRR();
       resetTableOffsets();
       refresh();
     });
@@ -4661,6 +4939,7 @@
     window.addEventListener("resize", function () {
       drawChart(lastChartRows);
       redrawBubbles();
+      if (krrData) drawKRRCharts(krrData.recommendations || []);
       if (state.view === "history") {
         drawHistoryChart();
         drawHistoryDonut();

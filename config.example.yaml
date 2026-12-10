@@ -44,6 +44,18 @@ collector:
       opencost_url: http://opencost.opencost.svc.cluster.local:9003
       token: ""
       timeout: 30s
+      # Optional Prometheus endpoint for the KRR/Robusta cross-check
+      # (GET /api/v1/recommendations/krr). It may be the same Prometheus that
+      # feeds OpenCost. Without it kubeco keeps OpenCost recommendations and
+      # returns a warning for KRR.
+      prometheus_url: ""
+      # prometheus_token: ""
+      # Multi-tenant Prometheus/Mimir header, sent as X-Scope-OrgID.
+      # prometheus_tenant: ""
+      # Optional metric label that scopes queries to this cluster.
+      # prometheus_cluster_label: cluster
+      # prometheus_headers:
+      #   X-Scope-OrgID: tenant-a
       # Optional OpenCost V2 filter. OpenCost 1.121.x applies it after
       # allocation computation, so it scopes ingestion, not Prometheus queries.
       # filter: 'cluster:"prod"+namespace:"team-a"'
@@ -54,6 +66,7 @@ collector:
       opencost_url: http://opencost-staging.opencost.svc.cluster.local:9003
       token: ""
       timeout: 30s
+      prometheus_url: ""
 
 alerts:
   enabled: true

@@ -71,6 +71,16 @@ The client accepts allocations returned as an array or as an allocation-name
 map, and also accepts a single allocation object. That tolerates differences
 between OpenCost versions.
 
+### Pricing provider is an OpenCost concern
+
+kubeco does not fetch AWS or GCP price lists itself. The OpenCost deployment
+selects the provider with `CLOUD_PROVIDER` and either uses public provider
+prices (`customPricing.enabled=false`) or a custom cost model
+(`customPricing.enabled=true`). kubeco consumes the resulting allocation costs
+and applies Savings Plans/discounts on top. The committed deployment overlays
+are `opencost-values.aws.yaml`, `opencost-values.gcp.yaml` and
+`opencost-values.custom.yaml` under `deploy/k8s/real/`.
+
 ### Source scoping is an OpenCost concern
 
 `collector.clusters[].filter` and `namespaces` are ingestion filters. In
@@ -151,10 +161,12 @@ Then it applies:
 
 - **Label aliases and hidden keys** from Settings. These rewrite labels on new
   scrapes and recent lookback windows. Historical rows are not rewritten.
-- **Cloud commitments** from Savings plans. The first active matching
-  commitment discounts CPU, RAM, GPU, PV, network, load-balancer, shared and
-  external costs on new scrapes and recent lookback windows. Historical rows
-  are not rewritten.
+- **Cloud commitments** from Savings plans. Each plan carries a provider
+  (`aws`, `gcp`, `azure` or `custom`), a scope and a discount. The first active
+  matching commitment discounts CPU, RAM, GPU, PV, network, load-balancer,
+  shared and external costs on new scrapes and recent lookback windows. A
+  global plan applies one discount to the whole cluster. Historical rows are
+  not rewritten.
 - **Unmounted PVC filtering**: `namespaces` also filters unmounted PVC rows.
   A bare `filter` does not.
 
@@ -286,6 +298,36 @@ request hours:
 These eco factors are constants in the API code, not per-region configuration
 yet. Currency is a display and rollup label; kubeco performs no FX conversion.
 
+### KRR cross-check
+
+`GET /api/v1/recommendations/krr` is an independent check, not a second cost
+engine. kubeco queries the Prometheus endpoint configured on each cluster and
+runs KRR/Robusta's simple strategy directly:
+
+- CPU target = sum over containers of
+  `quantile_over_time(p, max by (namespace,pod,container) (rate(container_cpu_usage_seconds_total[step]))[history:step])`.
+- RAM target = sum over containers of
+  `max_over_time(max by (namespace,pod,container) (container_memory_working_set_bytes)[history:step])`
+  multiplied by `1 + memoryBufferPercent/100`.
+- Each container must have at least `points_required` samples; the default is
+  `100`. Workload ownership comes from `kube_pod_owner` and
+  `kube_replicaset_owner`, so kube-state-metrics must be scraped.
+- OOM bump: containers whose last termination reason was `OOMKilled` anywhere
+  in the window use `max(basis + 100Mi, basis × 1.2)` as their RAM target,
+  where `basis = max(memory request, observed peak)`. This mirrors VPA's
+  `oomBumpUpRatio` / `oomMinBumpUp` behavior. The request comes from
+  `kube_pod_container_resource_requests{resource="memory"}`; the reason comes
+  from `kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}`.
+- Defaults are CPU p95, a 15% RAM buffer and a step that grows from 75s for 24h
+  to 15m for 30d.
+
+The response maps KRR targets back to stored OpenCost workload rows and compares
+CPU/RAM targets (`agree`, `krr-lower`, `opencost-lower`, `mixed` or `missing`).
+It also prices the KRR target with the observed OpenCost $/core-hour and
+$/byte-hour from the selected window. Stored costs and the `/savings` response
+stay unchanged; the UI renders both recommendations side by side with CPU/RAM
+bars. Clusters without `prometheus_url` are skipped with a warning.
+
 ### UI views
 
 | View | Endpoint(s) | What it answers |
@@ -294,7 +336,7 @@ yet. Currency is a display and rollup label; kubeco performs no FX conversion.
 | History | `/costs` | Spend, carbon, CPU or memory trend; stacked series, composition donut, legend toggles and top movers |
 | Impact | `/eco` | Energy, CO2e, water and tree-year estimates by the selected grouping |
 | Waste | `/efficiency` | Requests vs usage, CPU/RAM/total efficiency, idle/unallocated/shared/external cost and unmounted PVC waste |
-| Savings | `/savings` | Rightsizing and abandoned-workload recommendations, idle cost, unmounted PVC savings and commitment status |
+| Savings | `/savings`, `/recommendations/krr` | Rightsizing and abandoned-workload recommendations, idle cost, unmounted PVC savings, commitment status and an on-demand KRR cross-check |
 | Budgets | `/budgets`, `/alerts` | Create budgets, inspect thresholds and review recent alerts |
 | Assets | `/assets/nodes`, `/assets/pvs` | Node cost/efficiency and PV cost, claim, capacity, node and labels |
 | Settings | `/settings/*`, `/history/actions`, `/admin/*` | Label rules, exclusions, savings assumptions/commitments, schedules, action history and ArgoCD settings |
@@ -491,6 +533,11 @@ requirements.
 - Only unattached PVCs are counted as storage waste. Mounted but
   overprovisioned volumes are not reported because those metrics do not expose
   used bytes.
+- KRR is an optional Prometheus cross-check. It needs cAdvisor and
+  kube-state-metrics data per cluster and does not change OpenCost cost rows.
+  Its target is a usage recommendation, not a billing calculation. OOM bumps
+  use the last termination reason, not full termination history, so a pod that
+  was OOMKilled and later restarted cleanly can be missed.
 - Eco factors are fixed constants, not per-region/provider configuration.
 - There is no cloud billing reconciliation, CSV export, scheduled report,
   multi-tenant API key or query cache yet; these are roadmap items.

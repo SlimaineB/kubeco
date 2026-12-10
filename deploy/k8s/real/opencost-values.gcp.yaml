@@ -1,0 +1,16 @@
+# GCP public pricing overlay.
+#
+# OpenCost uses the Google Cloud Billing catalog API. Provide an API key with
+# `--set opencost.exporter.cloudProviderApiKey=...`, or rely on GKE Workload
+# Identity when it is configured for OpenCost.
+#
+# Apply kubeco discounts separately in Config -> Savings plans (provider gcp).
+opencost:
+  exporter:
+    # Set this with --set or in a private values file. Do not commit a key.
+    cloudProviderApiKey: ""
+    extraEnv:
+      CLOUD_PROVIDER: gcp
+  # Public price-list mode. Keep custom pricing disabled for this overlay.
+  customPricing:
+    enabled: false

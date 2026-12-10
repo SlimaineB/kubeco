@@ -20,17 +20,11 @@ opencost:
   #   PROMETHEUS_HEADER_X_SCOPE_ORGID: tenant-a
   ui:
     enabled: true
-  customPricing:
-    enabled: true
-    provider: custom
-    costModel:
-      description: On-prem pricing (GCP us-central1 defaults)
-      CPU: "0.031611"
-      spotCPU: "0.006655"
-      RAM: "0.004237"
-      spotRAM: "0.000892"
-      GPU: "0.95"
-      storage: "0.00005479452"
-      zoneNetworkEgress: "0.01"
-      regionNetworkEgress: "0.01"
-      internetNetworkEgress: "0.12"
+
+# Pricing provider is selected with an overlay:
+#   -f deploy/k8s/real/opencost-values.aws.yaml
+#   -f deploy/k8s/real/opencost-values.gcp.yaml
+#   -f deploy/k8s/real/opencost-values.custom.yaml
+#
+# AWS and GCP use the public price list. Custom uses the committed cost model.
+# See deploy/k8s/real/README.md#pricing-provider.

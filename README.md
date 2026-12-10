@@ -83,6 +83,8 @@ collector:
       opencost_url: http://opencost.opencost.svc.cluster.local:9003
       token: ""            # optional bearer token
       timeout: 30s
+      # Optional Prometheus endpoint for the KRR/Robusta cross-check.
+      # prometheus_url: http://prometheus-server.prometheus-system.svc.cluster.local:80
       # Optional OpenCost V2 filter for shared/multi-tenant clusters:
       # filter: 'cluster:"prod"+namespace:"team-a"'
       # Or a namespace allowlist (used when filter is empty):
@@ -106,11 +108,12 @@ kubeco server    -config config.yaml   # API + UI only
 kubeco collector -config config.yaml   # ingestion only (add -once for cron)
 ```
 
-## Real mode on k3s
+## Real mode on Kubernetes
 
 The demo manifest runs a synthetic OpenCost server. For real data, install
-Prometheus and OpenCost in your k3s cluster, then deploy the real overlay which
+Prometheus and OpenCost in your cluster, then deploy the real overlay which
 removes `mock-opencost` and points kubeco at the in-cluster OpenCost service.
+Prebuilt provider overlays cover AWS, GCP and custom pricing.
 
 ```bash
 # 1. Prometheus (skip if you already run one and adapt the OpenCost values)
@@ -125,9 +128,13 @@ helm upgrade --install prometheus prometheus-community/prometheus \
 # 2. OpenCost
 helm repo add opencost https://opencost.github.io/opencost-helm-chart
 helm repo update
+# Pick one: opencost-values.aws.yaml, opencost-values.gcp.yaml or
+# opencost-values.custom.yaml. The AWS/GCP overlays use public price lists.
+PROVIDER_OVERLAY=deploy/k8s/real/opencost-values.custom.yaml
 helm upgrade --install opencost opencost/opencost \
   --namespace opencost --create-namespace \
-  -f deploy/k8s/real/opencost-values.yaml
+  -f deploy/k8s/real/opencost-values.yaml \
+  -f "$PROVIDER_OVERLAY"
 
 # Verify the OpenCost API before deploying kubeco
 kubectl -n opencost port-forward svc/opencost 9003:9003
@@ -161,8 +168,9 @@ Prometheus chart Service port, not 9090). If you already have Prometheus,
 update `deploy/k8s/real/opencost-values.yaml` before installing OpenCost.
 
 See [`deploy/k8s/real/README.md`](deploy/k8s/real/README.md) for the complete
-procedure: Prometheus + OpenCost installation, custom pricing, kubeco image
-import, switching from the demo to real mode (remove `mock-opencost` and reset
+procedure: Prometheus + OpenCost installation, selecting the AWS, GCP or custom
+pricing provider, applying Savings Plans/discounts in kubeco, image import,
+switching from the demo to real mode (remove `mock-opencost` and reset
 ClickHouse), verification, and troubleshooting.
 
 The real overlay collects completed **5-minute** windows, so the first costs
@@ -204,6 +212,7 @@ missing (when the ClickHouse user has permission).
 | `GET` | `/api/v1/clusters` | Known clusters + last seen |
 | `GET` | `/api/v1/efficiency` | Requests vs usage, efficiency, waste attribution and unmounted-PVC waste |
 | `GET` | `/api/v1/savings` | Rightsizing, abandoned-workload and unmounted-PVC savings |
+| `GET` | `/api/v1/recommendations/krr` | Independent KRR/Robusta workload targets from Prometheus (CPU/RAM) |
 | `GET` | `/api/v1/assets/nodes` | Node-level cost and efficiency |
 | `GET` | `/api/v1/assets/pvs` | Persistent volume cost, claim metadata and capacity |
 | `GET` | `/api/v1/eco` | Estimated energy, CO₂e, water and tree-years |
@@ -244,6 +253,11 @@ Query parameters for `/costs`, `/summary`, `/efficiency`, `/savings` and `/eco`:
 - `limit`, `offset`, `sort`, `order` — server-side pagination/sorting for
   `/summary`, `/efficiency`, `/eco`, `/savings`, `/assets/nodes`, `/assets/pvs`,
   `/labels`, `/label-values` and `/filter-values`
+
+`/api/v1/recommendations/krr` accepts `window` / `from` / `to`, `cluster`, plus
+`cpu_percentile` (default `95`), `memory_buffer` (default `15`), `points_required`
+(default `100`), `oom_bump_up_ratio` (default `1.2`), `oom_min_bump_up` (default
+`104857600` bytes) and `step` (default derived from the selected history).
 
 The web UI uses the same parameters for drill-downs: click a namespace to move
 to workloads, then to pods. The group-by picker is a searchable command palette
@@ -317,6 +331,49 @@ curl -X PUT localhost:8080/api/v1/settings/savings \
     }]
   }'
 ```
+
+### KRR / Robusta cross-check
+
+The **Savings** view also has an on-demand **KRR cross-check** button. It
+re-queries Prometheus directly and compares KRR/Robusta-style targets with the
+OpenCost recommendation. OpenCost remains the source of truth for stored cost
+and savings; KRR never rewrites cost rows.
+
+Configure one Prometheus endpoint per cluster:
+
+```yaml
+collector:
+  clusters:
+    - name: prod
+      cluster_id: prod
+      opencost_url: http://opencost.opencost.svc.cluster.local:9003
+      prometheus_url: http://prometheus-server.prometheus-system.svc.cluster.local:80
+      # prometheus_token: ""
+      # prometheus_tenant: ""          # sent as X-Scope-OrgID
+      # prometheus_cluster_label: cluster
+      # prometheus_headers:
+      #   X-Scope-OrgID: tenant-a
+```
+
+The engine follows KRR's simple strategy: CPU is the sum of per-container
+`quantile_over_time(0.95, max by (namespace,pod,container) (rate(...)))`; RAM is
+the sum of per-container peak working set plus the configured memory buffer
+(15% by default). Each container needs at least `points_required` samples.
+Workloads are resolved through `kube_pod_owner` and `kube_replicaset_owner`, so
+Prometheus must scrape kube-state-metrics. If a container's last termination
+reason was `OOMKilled` in the selected window, its RAM target is raised like
+VPA: `max(basis + 100Mi, basis × 1.2)`, where `basis` is the larger of the
+container request and observed peak. The endpoint returns warnings rather than
+failing the Savings page when a cluster has no Prometheus URL or no data.
+
+```bash
+curl 'localhost:8080/api/v1/recommendations/krr?window=7d&cpu_percentile=95&memory_buffer=15&points_required=100'
+```
+
+KRR uses the `namespace`, `pod` and `container` labels on cAdvisor metrics. The
+default step scales from 75s over 24h to 15m over 30d so a 14-day cross-check
+stays bounded. For Mimir, use `prometheus_tenant` or an explicit
+`X-Scope-OrgID` header.
 
 ### Operating schedules
 

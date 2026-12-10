@@ -360,6 +360,94 @@ func pvWasteMonthly(row model.PVWaste, monthlyFactor, monthlyHours float64) floa
 	return row.Cost * monthlyFactor
 }
 
+type savingsComputation struct {
+	Recommendation      recommendation
+	MonthlySavingsRaw   float64
+	CurrentCPUCores     float64
+	CurrentRAMBytes     float64
+	OpenCostTargetCPU   float64
+	OpenCostTargetRAM   float64
+	CPUPricePerCoreHour float64
+	RAMPricePerByteHour float64
+}
+
+func computeSavingsRows(rows []model.CostBucket, settings model.SavingsSettings, windowHours, monthlyFactor float64) []savingsComputation {
+	out := make([]savingsComputation, 0, len(rows))
+	for _, row := range rows {
+		if isSystemGroup(row.Groups) {
+			continue
+		}
+		cpuReqCores := row.CPURequestHours / windowHours
+		cpuUseCores := row.CPUUsageHours / windowHours
+		ramReqBytes := row.RAMRequestByteHours / windowHours
+		ramUseBytes := row.RAMUsageByteHours / windowHours
+
+		var savings float64
+		kind := "rightsize"
+		if cpuReqCores > 0 && cpuUseCores < settings.AbandonedCPUThresholdCores && ramUseBytes < settings.AbandonedRAMThresholdBytes {
+			savings = row.TotalCost
+			kind = "abandoned"
+		} else {
+			cpuPrice := 0.0
+			if row.CPURequestHours > 0 {
+				cpuPrice = row.CPUCost / row.CPURequestHours
+			}
+			ramPrice := 0.0
+			if row.RAMRequestByteHours > 0 {
+				ramPrice = row.RAMCost / row.RAMRequestByteHours
+			}
+			headroom := 1 + settings.TargetHeadroomPercent/100
+			deadband := 1 + settings.DeadbandPercent/100
+			targetCPU := cpuUseCores * headroom
+			targetRAM := ramUseBytes * headroom
+			if cpuReqCores > targetCPU*deadband {
+				savings += (cpuReqCores - targetCPU) * windowHours * cpuPrice
+			}
+			if ramReqBytes > targetRAM*deadband {
+				savings += (ramReqBytes - targetRAM) * windowHours * ramPrice
+			}
+		}
+		monthlySavings := savings * monthlyFactor
+		cpuPrice := 0.0
+		if row.CPURequestHours > 0 {
+			cpuPrice = row.CPUCost / row.CPURequestHours
+		}
+		ramPrice := 0.0
+		if row.RAMRequestByteHours > 0 {
+			ramPrice = row.RAMCost / row.RAMRequestByteHours
+		}
+		headroom := 1 + settings.TargetHeadroomPercent/100
+		rec := recommendation{
+			Type:            kind,
+			Cluster:         row.Groups["cluster"],
+			Namespace:       row.Groups["namespace"],
+			Workload:        row.Groups["workload"],
+			WorkloadKind:    row.Groups["workload_kind"],
+			CurrentCPUCores: round(cpuReqCores, 3),
+			UsageCPUCores:   round(cpuUseCores, 3),
+			TargetCPUCores:  round(math.Max(cpuUseCores*headroom, 0), 3),
+			CurrentRAMBytes: round(ramReqBytes, 0),
+			UsageRAMBytes:   round(ramUseBytes, 0),
+			TargetRAMBytes:  round(math.Max(ramUseBytes*headroom, 0), 0),
+			CPUEfficiency:   row.CPUEfficiency,
+			RAMEfficiency:   row.RAMEfficiency,
+			WindowCost:      round(row.TotalCost, 2),
+			MonthlySavings:  round(monthlySavings, 2),
+		}
+		out = append(out, savingsComputation{
+			Recommendation:      rec,
+			MonthlySavingsRaw:   monthlySavings,
+			CurrentCPUCores:     cpuReqCores,
+			CurrentRAMBytes:     ramReqBytes,
+			OpenCostTargetCPU:   math.Max(cpuUseCores*headroom, 0),
+			OpenCostTargetRAM:   math.Max(ramUseBytes*headroom, 0),
+			CPUPricePerCoreHour: cpuPrice,
+			RAMPricePerByteHour: ramPrice,
+		})
+	}
+	return out
+}
+
 func (s *Server) handleSavings(w http.ResponseWriter, r *http.Request) {
 	q, err := s.costQuery(r)
 	if err != nil {
@@ -427,57 +515,12 @@ func (s *Server) handleSavings(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		resp.TotalCost += row.TotalCost
-		cpuReqCores := row.CPURequestHours / windowHours
-		cpuUseCores := row.CPUUsageHours / windowHours
-		ramReqBytes := row.RAMRequestByteHours / windowHours
-		ramUseBytes := row.RAMUsageByteHours / windowHours
-
-		var savings float64
-		kind := "rightsize"
-		if cpuReqCores > 0 && cpuUseCores < savingsSettings.AbandonedCPUThresholdCores && ramUseBytes < savingsSettings.AbandonedRAMThresholdBytes {
-			savings = row.TotalCost
-			kind = "abandoned"
-		} else {
-			cpuPrice := 0.0
-			if row.CPURequestHours > 0 {
-				cpuPrice = row.CPUCost / row.CPURequestHours
-			}
-			ramPrice := 0.0
-			if row.RAMRequestByteHours > 0 {
-				ramPrice = row.RAMCost / row.RAMRequestByteHours
-			}
-			headroom := 1 + savingsSettings.TargetHeadroomPercent/100
-			deadband := 1 + savingsSettings.DeadbandPercent/100
-			targetCPU := cpuUseCores * headroom
-			targetRAM := ramUseBytes * headroom
-			if cpuReqCores > targetCPU*deadband {
-				savings += (cpuReqCores - targetCPU) * windowHours * cpuPrice
-			}
-			if ramReqBytes > targetRAM*deadband {
-				savings += (ramReqBytes - targetRAM) * windowHours * ramPrice
-			}
-		}
-		monthlySavings := savings * monthlyFactor
-		if monthlySavings < savingsSettings.MinMonthlySavings {
+	}
+	for _, computation := range computeSavingsRows(rows, savingsSettings, windowHours, monthlyFactor) {
+		if computation.MonthlySavingsRaw < savingsSettings.MinMonthlySavings {
 			continue
 		}
-		resp.Recommendations = append(resp.Recommendations, recommendation{
-			Type:            kind,
-			Cluster:         row.Groups["cluster"],
-			Namespace:       row.Groups["namespace"],
-			Workload:        row.Groups["workload"],
-			WorkloadKind:    row.Groups["workload_kind"],
-			CurrentCPUCores: round(cpuReqCores, 3),
-			UsageCPUCores:   round(cpuUseCores, 3),
-			TargetCPUCores:  round(math.Max(cpuUseCores*(1+savingsSettings.TargetHeadroomPercent/100), 0), 3),
-			CurrentRAMBytes: round(ramReqBytes, 0),
-			UsageRAMBytes:   round(ramUseBytes, 0),
-			TargetRAMBytes:  round(math.Max(ramUseBytes*(1+savingsSettings.TargetHeadroomPercent/100), 0), 0),
-			CPUEfficiency:   row.CPUEfficiency,
-			RAMEfficiency:   row.RAMEfficiency,
-			WindowCost:      round(row.TotalCost, 2),
-			MonthlySavings:  round(monthlySavings, 2),
-		})
+		resp.Recommendations = append(resp.Recommendations, computation.Recommendation)
 	}
 	page := parsePage(r, "monthlySavings", "desc", []string{
 		"name", "monthlySavings", "windowCost", "currentCpuCores", "usageCpuCores",

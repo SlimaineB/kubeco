@@ -318,10 +318,11 @@ host-side port-forward or bind on `0.0.0.0` is required.
 
 ### Costs are zero
 
-OpenCost may need pricing data. For on-prem or air-gapped setups, configure
-custom pricing as described in `deploy/k8s/real/README.md` and add the pricing
-configuration to each container. The OpenCost API can run without it, but
-costs will be zero if no pricing is available.
+OpenCost may need pricing data. Select a provider overlay as described in
+`deploy/k8s/real/README.md`: AWS/GCP public prices, or custom pricing for
+on-prem and air-gapped setups. Add the same pricing configuration to each
+container. The OpenCost API can run without it, but costs will be zero if no
+pricing is available.
 
 ## Security notes
 

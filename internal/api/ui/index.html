@@ -519,7 +519,10 @@
       <section class="panel">
         <div class="panel-head">
           <div><span class="kicker">savings</span><h2>Recommendations</h2></div>
-          <span class="panel-meta" id="savings-count">—</span>
+          <div class="panel-tools">
+            <span class="panel-meta" id="savings-count">—</span>
+            <button class="ghost mini" id="savings-krr-open" type="button">KRR cross-check</button>
+          </div>
         </div>
         <p class="settings-note" id="savings-note">—</p>
         <div class="table-wrap">
@@ -1018,6 +1021,77 @@
       <div class="action-body">
         <div class="action-status" id="history-status">Loading history…</div>
         <div class="action-current" id="history-list" hidden></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="action-modal" id="krr-modal" hidden>
+    <div class="action-backdrop" data-krr-close></div>
+    <div class="action-panel krr-panel" role="dialog" aria-modal="true" aria-labelledby="krr-title">
+      <div class="action-head">
+        <div>
+          <p class="eyebrow">independent cross-check</p>
+          <h2 id="krr-title">KRR / Robusta recommendations</h2>
+          <p class="action-sub">OpenCost remains authoritative for cost; KRR re-queries Prometheus for usage targets.</p>
+        </div>
+        <button class="ghost mini" id="krr-close" type="button">Close</button>
+      </div>
+      <div class="action-body">
+        <div class="krr-controls">
+          <label>History
+            <select id="krr-window">
+              <option value="24h">24 hours</option>
+              <option value="7d" selected>7 days</option>
+              <option value="14d">14 days</option>
+              <option value="30d">30 days</option>
+            </select>
+          </label>
+          <label>CPU percentile
+            <input id="krr-percentile" type="number" min="50" max="100" step="1" value="95">
+          </label>
+          <label>Memory buffer %
+            <input id="krr-memory" type="number" min="0" max="100" step="1" value="15">
+          </label>
+          <label>Min data points
+            <input id="krr-points" type="number" min="1" step="1" value="100">
+          </label>
+          <button class="primary" id="krr-run" type="button">Run cross-check</button>
+        </div>
+        <p class="settings-note">Uses the same Prometheus queries as KRR: CPU p95 per container and peak working set plus a memory buffer. Workload targets are the sum of their containers. Containers whose last termination reason was OOMKilled get a VPA-style RAM bump: max(request or peak + 100Mi, usage × 1.2).</p>
+        <div class="action-status" id="krr-status">Choose a history window and run the cross-check.</div>
+        <div class="action-warning" id="krr-warnings" hidden></div>
+        <div class="krr-summary" id="krr-summary" hidden></div>
+        <div class="krr-charts" id="krr-charts" hidden>
+          <section class="krr-chart-card">
+            <div class="krr-chart-head"><h3>CPU targets</h3><span class="panel-meta">cores</span></div>
+            <div class="krr-chart-wrap"><canvas id="krr-cpu-chart" aria-label="CPU current, OpenCost and KRR targets"></canvas></div>
+          </section>
+          <section class="krr-chart-card">
+            <div class="krr-chart-head"><h3>RAM targets</h3><span class="panel-meta">working set</span></div>
+            <div class="krr-chart-wrap"><canvas id="krr-ram-chart" aria-label="RAM current, OpenCost and KRR targets"></canvas></div>
+          </section>
+        </div>
+        <div class="krr-table-wrap" id="krr-table-wrap" hidden>
+          <table class="action-table krr-table">
+            <thead>
+              <tr>
+                <th>Workload</th>
+                <th>Match</th>
+                <th class="num">CPU now</th>
+                <th class="num">OC CPU</th>
+                <th class="num">KRR CPU</th>
+                <th class="num">RAM now</th>
+                <th class="num">OC RAM</th>
+                <th class="num">KRR RAM</th>
+                <th class="num">OC / mo</th>
+                <th class="num">KRR / mo</th>
+              </tr>
+            </thead>
+            <tbody id="krr-body">
+              <tr><td colspan="10" class="empty">No cross-check yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   </div>

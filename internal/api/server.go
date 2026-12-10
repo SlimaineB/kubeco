@@ -20,6 +20,7 @@ import (
 type Server struct {
 	cfg      config.ServerConfig
 	envArgo  config.ArgoCDConfig
+	clusters []config.ClusterConfig
 	store    *clickhouse.Store
 	argo     *argocd.Manager
 	delivery *delivery.Service
@@ -28,10 +29,11 @@ type Server struct {
 	http     *http.Server
 }
 
-func New(cfg config.ServerConfig, store *clickhouse.Store, argo *argocd.Manager, deliverySvc *delivery.Service, envArgo config.ArgoCDConfig, logger *slog.Logger) *Server {
+func New(cfg config.ServerConfig, clusters []config.ClusterConfig, store *clickhouse.Store, argo *argocd.Manager, deliverySvc *delivery.Service, envArgo config.ArgoCDConfig, logger *slog.Logger) *Server {
 	s := &Server{
 		cfg:      cfg,
 		envArgo:  envArgo,
+		clusters: clusters,
 		store:    store,
 		argo:     argo,
 		delivery: deliverySvc,
@@ -61,6 +63,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/assets/nodes", s.handleNodes)
 	s.mux.HandleFunc("GET /api/v1/assets/pvs", s.handlePVs)
 	s.mux.HandleFunc("GET /api/v1/savings", s.handleSavings)
+	s.mux.HandleFunc("GET /api/v1/recommendations/krr", s.handleKRR)
 	s.mux.HandleFunc("GET /api/v1/delivery/workloads", s.handleDeliveryWorkloads)
 	s.mux.HandleFunc("GET /api/v1/actions/preview", s.handleActionPreview)
 	s.mux.HandleFunc("POST /api/v1/actions/scale", s.handleActionScale)

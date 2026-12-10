@@ -1,0 +1,14 @@
+# AWS public pricing overlay.
+#
+# OpenCost downloads the public AWS price list and maps nodes by instance type
+# and region. This is an on-demand estimate, not the AWS invoice: Savings Plans,
+# Reserved Instances, credits and out-of-cluster spend are not included.
+#
+# Apply kubeco discounts separately in Config -> Savings plans (provider aws).
+opencost:
+  exporter:
+    extraEnv:
+      CLOUD_PROVIDER: aws
+  # Public price-list mode. Keep custom pricing disabled for this overlay.
+  customPricing:
+    enabled: false

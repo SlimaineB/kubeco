@@ -1,0 +1,22 @@
+# Custom pricing overlay for on-prem, air-gapped or internal chargeback rates.
+#
+# Costs are computed entirely from this cost model. Use the public AWS or GCP
+# overlay instead when you want provider price-list data.
+opencost:
+  exporter:
+    extraEnv:
+      CLOUD_PROVIDER: custom
+  customPricing:
+    enabled: true
+    provider: custom
+    costModel:
+      description: On-prem pricing (GCP us-central1 defaults)
+      CPU: "0.031611"
+      spotCPU: "0.006655"
+      RAM: "0.004237"
+      spotRAM: "0.000892"
+      GPU: "0.95"
+      storage: "0.00005479452"
+      zoneNetworkEgress: "0.01"
+      regionNetworkEgress: "0.01"
+      internetNetworkEgress: "0.12"

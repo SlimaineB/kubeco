@@ -1,7 +1,8 @@
-# Real mode on k3s
+# Real mode on Kubernetes
 
 This overlay runs kubeco against a real OpenCost instance instead of the
-synthetic `mock-opencost` used by the demo manifest.
+synthetic `mock-opencost` used by the demo manifest. The examples default to
+the `k3s` cluster ID; change it when targeting AWS, GCP or another cluster.
 
 ```
 Prometheus ──▶ OpenCost ──▶ kubeco collector ──▶ ClickHouse ──▶ kubeco API/UI
@@ -11,7 +12,7 @@ The overlay reuses `deploy/k8s/base` and:
 
 - removes the `mock-opencost` Deployment and Service;
 - points the collector at `http://opencost.opencost.svc.cluster.local:9003`;
-- sets `cluster_id: k3s`.
+- sets `cluster_id: k3s` (change it for AWS/GCP or another cluster).
 
 ## Prerequisites
 
@@ -44,23 +45,44 @@ If you already run Prometheus, skip this step and adapt the OpenCost values.
 ```bash
 helm repo add opencost https://opencost.github.io/opencost-helm-chart
 helm repo update
-
-helm upgrade --install opencost opencost/opencost \
-  --namespace opencost --create-namespace \
-  -f deploy/k8s/real/opencost-values.yaml
 ```
 
-`deploy/k8s/real/opencost-values.yaml` contains three important settings:
+Choose a pricing provider overlay and add it to the command:
+
+| Overlay | Pricing source |
+| --- | --- |
+| `opencost-values.aws.yaml` | AWS public on-demand price list |
+| `opencost-values.gcp.yaml` | GCP Cloud Billing catalog (API key or Workload Identity) |
+| `opencost-values.custom.yaml` | Custom cost model committed in the file |
+
+For example, AWS:
+
+```bash
+helm upgrade --install opencost opencost/opencost \
+  --namespace opencost --create-namespace \
+  -f deploy/k8s/real/opencost-values.yaml \
+  -f deploy/k8s/real/opencost-values.aws.yaml
+```
+
+For GCP, provide the catalog API key or rely on GKE Workload Identity:
+
+```bash
+helm upgrade --install opencost opencost/opencost \
+  --namespace opencost --create-namespace \
+  -f deploy/k8s/real/opencost-values.yaml \
+  -f deploy/k8s/real/opencost-values.gcp.yaml \
+  --set opencost.exporter.cloudProviderApiKey="$GCP_PRICING_API_KEY"
+```
+
+The base `deploy/k8s/real/opencost-values.yaml` contains the common settings:
 
 - **Prometheus endpoint** — the chart's `prometheus-server` Service exposes port
   **80**, not 9090. Pointing OpenCost at `:9090` makes its startup probe fail
   with `connection refused`.
-- **Custom pricing** — `customPricing.enabled: true` writes a local pricing
-  ConfigMap. Without it, OpenCost may fail to download `default.json` (for
-  example in an air-gapped or restricted container) and fall back to zero
-  prices. The values use the OpenCost on-prem defaults.
 - **Cluster ID** — `exporter.defaultClusterId: k3s`. This value is copied into
   every allocation and must match the collector's `cluster_id`.
+- **Pricing provider** — supplied by exactly one overlay above. Keep exactly
+  one pricing mode: do not enable `customPricing` with the AWS or GCP overlay.
 
 Wait for both containers (OpenCost API and UI) to be ready:
 
@@ -238,6 +260,7 @@ For a shared multi-tenant Mimir, run one OpenCost release per tenant/cluster:
 helm upgrade --install opencost-prod-eu opencost/opencost \
   --namespace opencost-prod-eu --create-namespace \
   -f deploy/k8s/real/opencost-values.yaml \
+  -f deploy/k8s/real/opencost-values.aws.yaml \
   -f deploy/k8s/multi-tenant/opencost-values.example.yaml
 ```
 
@@ -251,9 +274,15 @@ collector:
     - name: prod-eu
       cluster_id: prod-eu
       opencost_url: http://opencost-prod-eu.opencost-prod-eu.svc.cluster.local:9003
+      prometheus_url: http://mimir-query-frontend.mimir.svc.cluster.local:8080/prometheus
+      prometheus_tenant: tenant-a
+      prometheus_cluster_label: cluster_id
     - name: prod-us
       cluster_id: prod-us
       opencost_url: http://opencost-prod-us.opencost-prod-us.svc.cluster.local:9003
+      prometheus_url: http://mimir-query-frontend.mimir.svc.cluster.local:8080/prometheus
+      prometheus_tenant: tenant-a
+      prometheus_cluster_label: cluster_id
 ```
 
 The scoped OpenCost release must have:
@@ -291,15 +320,102 @@ ServiceMonitor so Prometheus scrapes OpenCost's `/metrics`. Without
 kubectl apply -f deploy/k8s/real/opencost-servicemonitor.yaml
 ```
 
+### Pricing provider
+
+OpenCost is the source of truth for prices; kubeco stores and displays the costs
+it returns. Provider selection therefore belongs to the OpenCost deployment:
+
+- **AWS** — `CLOUD_PROVIDER=aws`, `customPricing.enabled=false`. OpenCost maps
+  each node to its EC2 instance type and region, then downloads the public AWS
+  on-demand price list. No AWS credentials are needed for on-demand prices.
+  Spot pricing additionally needs node spot labels plus EC2 credentials or a
+  spot data feed. This is an estimate, not the CUR invoice.
+- **GCP** — `CLOUD_PROVIDER=gcp`, `customPricing.enabled=false`. OpenCost uses
+  the Cloud Billing catalog API. Set `exporter.cloudProviderApiKey` or configure
+  Workload Identity on GKE.
+- **Custom** — `CLOUD_PROVIDER=custom`, `customPricing.enabled=true`. All prices
+  come from the `costModel` block, which is useful for on-prem, air-gapped
+  clusters or internal chargeback rates.
+
+Do not combine AWS/GCP public pricing with an enabled custom cost model. Each
+overlay selects exactly one pricing mode.
+
+### Savings and discounts
+
+Savings Plans, Reserved Instances, CUDs and negotiated discounts are applied by
+kubeco after OpenCost returns public prices. Open **Config → Savings plans** and
+add a plan with the matching provider (`aws`, `gcp`, `azure` or `custom`), a
+scope and a discount percentage. A global plan is enough for a single cluster:
+
+```bash
+curl -X PUT localhost:8080/api/v1/settings/savings \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "targetHeadroomPercent": 20,
+    "deadbandPercent": 10,
+    "abandonedCpuThresholdCores": 0.01,
+    "abandonedRamThresholdBytes": 1000000,
+    "monthlyHours": 730,
+    "minMonthlySavings": 0.01,
+    "commitments": [{
+      "name": "AWS savings plan",
+      "provider": "aws",
+      "scopeType": "global",
+      "discountPercent": 30,
+      "enabled": true
+    }]
+  }'
+```
+
+The first active matching plan wins. The discount applies to new scrapes and
+the recent lookback window, not to historical rows.
+
+### KRR cross-check
+
+The Savings view can also run an on-demand KRR/Robusta cross-check. It reads
+Prometheus directly; it does not change OpenCost pricing or stored costs. The
+real overlay already points the `k3s` cluster at the in-cluster Prometheus:
+
+```yaml
+prometheus_url: http://prometheus-server.prometheus-system.svc.cluster.local:80
+# prometheus_token: ""
+# prometheus_tenant: ""          # sent as X-Scope-OrgID
+# prometheus_cluster_label: cluster
+```
+
+For another Prometheus, add these fields to the matching
+`collector.clusters[]` entry in `config.yaml` or the `kubeco-config` ConfigMap.
+The endpoint must scrape cAdvisor metrics (`container_cpu_usage_seconds_total`,
+`container_memory_working_set_bytes`) and kube-state-metrics
+(`kube_pod_owner`, `kube_replicaset_owner`,
+`kube_pod_container_resource_requests`,
+`kube_pod_container_status_last_terminated_reason`). The last two power
+VPA-style OOM bumps: a container whose last termination reason was `OOMKilled`
+gets `max(request or peak + 100Mi, usage × 1.2)` for RAM. Without
+`kube_pod_owner`, KRR cannot map pods to workloads. For Mimir, set
+`prometheus_tenant` or an explicit `X-Scope-OrgID` header.
+
+```bash
+curl 'localhost:8080/api/v1/recommendations/krr?window=7d&cpu_percentile=95&memory_buffer=15&points_required=100'
+```
+
+The response includes warnings when a cluster has no `prometheus_url`, when
+Prometheus returns no owner data, when a KRR workload has no matching OpenCost
+cost row, or when OOMKilled containers raised RAM targets. The UI shows CPU/RAM
+comparison bars, OOM badges and the OpenCost vs KRR table; OpenCost
+recommendations remain in the main Savings table.
+
 ### Custom pricing
 
-Edit the `costModel` block in `opencost-values.yaml` to match your hardware or
-internal chargeback rates, then upgrade OpenCost:
+Edit the `costModel` block in `opencost-values.custom.yaml` to match your
+hardware or internal chargeback rates, then upgrade OpenCost with the custom
+overlay:
 
 ```bash
 helm upgrade --install opencost opencost/opencost \
   --namespace opencost \
-  -f deploy/k8s/real/opencost-values.yaml
+  -f deploy/k8s/real/opencost-values.yaml \
+  -f deploy/k8s/real/opencost-values.custom.yaml
 ```
 
 OpenCost pricing units are `$/core-hour` for CPU, `$/GiB-hour` for RAM,
@@ -330,9 +446,12 @@ kubectl -n prometheus-system exec deploy/prometheus-server -c prometheus-server 
 ### All costs are zero
 
 Look for `No pricing found for key=default, setting values to 0` in the
-OpenCost logs. Enable `customPricing` in `opencost-values.yaml` and re-run the
-Helm upgrade. Also check that the OpenCost pod is not failing to write
-`/var/configs`; custom pricing avoids the download and write path.
+OpenCost logs. Check that the selected provider overlay is applied and that the
+node labels contain the expected instance type and region. For AWS/GCP, confirm
+OpenCost can reach the public pricing endpoint. For custom pricing, confirm
+`customPricing.enabled: true` and that the cost model is non-zero. Also check
+that the OpenCost pod can write its config path; public pricing still needs to
+cache the downloaded price list.
 
 ### kubeco shows no data
 
@@ -346,6 +465,22 @@ Helm upgrade. Also check that the OpenCost pod is not failing to write
 kubectl -n kubeco exec deploy/kubeco -- wget -qO- \
   http://opencost.opencost.svc.cluster.local:9003/allocation/compute?window=60m | head -c 200
 ```
+
+### KRR cross-check is empty
+
+1. Confirm `prometheus_url` is set for the selected cluster in `kubeco-config`.
+2. Confirm Prometheus scrapes cAdvisor and kube-state-metrics:
+
+```bash
+kubectl -n kubeco exec deploy/kubeco -- wget -qO- \
+  'http://prometheus-server.prometheus-system.svc.cluster.local:80/api/v1/query?query=kube_pod_owner' | head -c 300
+```
+
+3. If the response warns about `kube_pod_owner`, install or fix kube-state-metrics
+   scraping. If it warns about too few points, select a longer history or lower
+   `points_required`.
+4. For Mimir, check the `X-Scope-OrgID` tenant and the optional
+   `prometheus_cluster_label`.
 
 ### Mock still appears in the UI
 

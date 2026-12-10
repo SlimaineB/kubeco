@@ -2,7 +2,8 @@
 # and a single cluster. Install one OpenCost release per tenant/cluster pair.
 #
 # Tested against the opencost/opencost chart bundled with OpenCost 1.121.5.
-# Merge this file after deploy/k8s/real/opencost-values.yaml so the external
+# Merge this file after deploy/k8s/real/opencost-values.yaml and one provider
+# overlay (opencost-values.aws.yaml, .gcp.yaml or .custom.yaml) so the external
 # Mimir endpoint and the scoped environment override the local defaults.
 opencost:
   exporter:

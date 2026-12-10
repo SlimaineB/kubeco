@@ -118,7 +118,7 @@ func runService(cmd string, args []string) error {
 
 	switch cmd {
 	case "server":
-		return api.New(cfg.Server, store, argoManager, deliveryService, cfg.ArgoCD, logger).Run(ctx)
+		return api.New(cfg.Server, cfg.Collector.Clusters, store, argoManager, deliveryService, cfg.ArgoCD, logger).Run(ctx)
 	case "collector":
 		col := collector.New(cfg.Collector, store, logger)
 		if *once {
@@ -137,7 +137,7 @@ func runAll(ctx context.Context, cfg *config.Config, store *clickhouse.Store, ar
 	var wg sync.WaitGroup
 	errCh := make(chan error, 5)
 
-	server := api.New(cfg.Server, store, argoManager, deliveryService, cfg.ArgoCD, logger)
+	server := api.New(cfg.Server, cfg.Collector.Clusters, store, argoManager, deliveryService, cfg.ArgoCD, logger)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

@@ -55,6 +55,11 @@ patches:
                 cluster_id: k3s
                 opencost_url: http://opencost.opencost.svc.cluster.local:9003
                 timeout: 30s
+                # KRR cross-check reads cAdvisor metrics from this Prometheus.
+                # It is optional; OpenCost recommendations keep working without it.
+                prometheus_url: http://prometheus-server.prometheus-system.svc.cluster.local:80
+                # prometheus_tenant: ""
+                # prometheus_cluster_label: cluster
                 # These only scope ingestion. For Mimir query scoping, run one
                 # scoped OpenCost per tenant/cluster instead.
                 # filter: 'cluster:"k3s"+namespace:"team-a"'

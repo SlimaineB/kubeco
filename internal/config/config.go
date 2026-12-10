@@ -69,13 +69,18 @@ type CollectorConfig struct {
 }
 
 type ClusterConfig struct {
-	Name        string   `yaml:"name"`
-	ClusterID   string   `yaml:"cluster_id"`
-	OpenCostURL string   `yaml:"opencost_url"`
-	Token       string   `yaml:"token"`
-	Timeout     Duration `yaml:"timeout"`
-	Filter      string   `yaml:"filter"`
-	Namespaces  []string `yaml:"namespaces"`
+	Name                   string            `yaml:"name"`
+	ClusterID              string            `yaml:"cluster_id"`
+	OpenCostURL            string            `yaml:"opencost_url"`
+	Token                  string            `yaml:"token"`
+	Timeout                Duration          `yaml:"timeout"`
+	Filter                 string            `yaml:"filter"`
+	Namespaces             []string          `yaml:"namespaces"`
+	PrometheusURL          string            `yaml:"prometheus_url"`
+	PrometheusToken        string            `yaml:"prometheus_token"`
+	PrometheusTenant       string            `yaml:"prometheus_tenant"`
+	PrometheusClusterLabel string            `yaml:"prometheus_cluster_label"`
+	PrometheusHeaders      map[string]string `yaml:"prometheus_headers"`
 }
 
 func (c ClusterConfig) ID() string {
@@ -299,6 +304,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("collector.clusters[%d] (%s): opencost_url is required", i, cl.ID())
 		}
 		cl.OpenCostURL = strings.TrimRight(cl.OpenCostURL, "/")
+		cl.PrometheusURL = strings.TrimRight(strings.TrimSpace(cl.PrometheusURL), "/")
 		if cl.Timeout.Std() <= 0 {
 			cl.Timeout = Duration(15 * time.Second)
 		}
