@@ -63,6 +63,7 @@
   let actionKRR = null;
   let actionKRRSeries = null;
   let actionKRRRequest = 0;
+  let actionChartState = { metric: "cpu", view: { start: 0, end: 1 }, hoverT: null, drag: null, layout: null };
   let historyRequest = 0;
   let deliveryByScope = new Map();
   let lastEcoRows = [];
@@ -132,6 +133,7 @@
     drawChart(lastChartRows);
     if (krrData) drawKRRCharts(krrData.recommendations || []);
     if (actionKRRSeries) drawActionKRRSeries();
+    if ($("action-chart-modal") && !$("action-chart-modal").hidden) drawActionChartModal();
     if ($("history-chart")) {
       drawHistoryChart();
       drawHistoryDonut();
@@ -2515,6 +2517,17 @@
     renderTable(rows, total, totalRows);
   }
 
+  function renderOverviewWaste(data) {
+    if (!data) {
+      setKPI("waste", "—", "waste data unavailable");
+      return;
+    }
+    const waste = Number(data.totalWaste || 0);
+    const spend = Number(data.totalSpend || 0);
+    const share = spend > 0 ? waste / spend : 0;
+    setKPI("waste", money(waste), pct(share) + " of spend · click for Waste");
+  }
+
   function displayGroupValue(value) {
     if (value === "__idle__") return "Idle capacity";
     if (value === "__unallocated__") return "Unallocated";
@@ -4024,7 +4037,18 @@
         p.set("offset", "0");
         p.set("sort", "totalCost");
         p.set("order", "desc");
-        renderOverviewBubbles(await fetchJSON("/api/v1/summary?" + p.toString()));
+        const ep = new URLSearchParams(params);
+        ep.set("groupBy", state.groupBy);
+        ep.set("limit", "1");
+        ep.set("offset", "0");
+        ep.set("pvLimit", "1");
+        ep.set("pvOffset", "0");
+        const data = await Promise.all([
+          fetchJSON("/api/v1/summary?" + p.toString()),
+          fetchJSON("/api/v1/efficiency?" + ep.toString()).catch(function () { return null; })
+        ]);
+        renderOverviewBubbles(data[0]);
+        renderOverviewWaste(data[1]);
       } else if (state.view === "history") {
         const p = new URLSearchParams(params);
         p.set("groupBy", state.groupBy);
@@ -5043,6 +5067,7 @@
   function closeAction() {
     actionRequest += 1;
     actionKRRRequest += 1;
+    closeActionChart();
     closeScheduleEditor(true);
     actionState = null;
     actionPreviewData = null;
@@ -5488,8 +5513,8 @@
       : "";
     const charts = hasSeries
       ? '<div class="action-krr-charts">' +
-          '<section class="krr-chart-card"><div class="krr-chart-head"><h3>CPU usage over time</h3><span class="panel-meta">cores</span></div><div class="krr-chart-wrap"><canvas id="action-krr-cpu-chart" aria-label="CPU usage, current request, KRR and OpenCost targets over time"></canvas></div></section>' +
-          '<section class="krr-chart-card"><div class="krr-chart-head"><h3>RAM usage over time</h3><span class="panel-meta">working set</span></div><div class="krr-chart-wrap"><canvas id="action-krr-ram-chart" aria-label="RAM usage, current request, KRR and OpenCost targets over time"></canvas></div></section>' +
+          '<section class="krr-chart-card"><div class="krr-chart-head"><h3>CPU usage over time</h3><div class="krr-chart-tools"><span class="panel-meta">cores</span><button class="ghost mini" type="button" data-action-chart-open="cpu">Expand</button></div></div><div class="krr-chart-wrap" data-action-chart-open="cpu"><canvas id="action-krr-cpu-chart" aria-label="CPU usage, current request, KRR and OpenCost targets over time"></canvas></div></section>' +
+          '<section class="krr-chart-card"><div class="krr-chart-head"><h3>RAM usage over time</h3><div class="krr-chart-tools"><span class="panel-meta">working set</span><button class="ghost mini" type="button" data-action-chart-open="ram">Expand</button></div></div><div class="krr-chart-wrap" data-action-chart-open="ram"><canvas id="action-krr-ram-chart" aria-label="RAM usage, current request, KRR and OpenCost targets over time"></canvas></div></section>' +
         '</div>'
       : "";
     result.hidden = false;
@@ -5510,6 +5535,11 @@
       '<span class="action-krr-note">Only fills the fields; Apply requests is still required.</span></div>';
     const use = $("action-krr-use");
     if (use) use.addEventListener("click", useActionKRR);
+    result.querySelectorAll("[data-action-chart-open]").forEach(function (target) {
+      target.addEventListener("click", function () {
+        openActionChart(target.dataset.actionChartOpen);
+      });
+    });
     if (hasSeries) requestAnimationFrame(drawActionKRRSeries);
   }
 
@@ -5535,11 +5565,163 @@
     return new Date(ms).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   }
 
-  function drawActionKRRChart(canvasId, rawPoints, config) {
+  function actionChartConfig(metric) {
+    if (!actionKRR) return null;
+    const series = actionKRRSeries || {};
+    const ram = metric === "ram";
+    return {
+      metric: metric,
+      title: ram ? "RAM usage over time" : "CPU usage over time",
+      unit: ram ? "working set" : "cores",
+      points: (ram ? series.ram : series.cpu) || [],
+      current: Number(ram ? actionKRR.currentRamBytes : actionKRR.currentCpuCores) || 0,
+      krr: (ram ? actionKRR.krrRamAvailable : actionKRR.krrCpuAvailable)
+        ? Number(ram ? actionKRR.krrRamBytes : actionKRR.krrCpuCores) || 0
+        : 0,
+      openCost: Number(ram ? actionKRR.openCostTargetRamBytes : actionKRR.openCostTargetCpuCores) || 0,
+      format: ram ? formatBytes : formatCoresFine
+    };
+  }
+
+  function actionChartPoints(rawPoints) {
+    return (rawPoints || []).map(function (point) {
+      return { t: Number(point.t || 0) * 1000, v: Number(point.v || 0) };
+    }).filter(function (point) {
+      return Number.isFinite(point.t) && Number.isFinite(point.v);
+    });
+  }
+
+  function actionVisibleRangeText(config) {
+    const points = actionChartPoints(config && config.points);
+    if (!points.length) return "no samples";
+    const first = points[0].t;
+    const last = points[points.length - 1].t;
+    const span = last - first || 1;
+    const view = actionChartState.view;
+    const lo = first + span * Math.min(view.start, view.end);
+    const hi = first + span * Math.max(view.start, view.end);
+    return actionChartTime(lo) + " → " + actionChartTime(hi);
+  }
+
+  function updateActionChartChrome() {
+    const config = actionChartConfig(actionChartState.metric);
+    if (!config) return;
+    const title = $("action-chart-title");
+    const sub = $("action-chart-sub");
+    const range = $("action-chart-range");
+    const windowLabel = $("action-chart-window");
+    if (title) title.textContent = config.title;
+    if (sub) sub.textContent = config.unit + " · " + actionVisibleRangeText(config);
+    if (range) range.textContent = Math.round((actionChartState.view.end - actionChartState.view.start) * 100) + "%";
+    if (windowLabel) windowLabel.textContent = actionVisibleRangeText(config);
+    document.querySelectorAll("[data-action-chart-metric]").forEach(function (button) {
+      const on = button.dataset.actionChartMetric === actionChartState.metric;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-selected", on ? "true" : "false");
+    });
+  }
+
+  function openActionChart(metric) {
+    const modal = $("action-chart-modal");
+    if (!modal || !actionKRR || !actionKRRSeries) return;
+    actionChartState.metric = metric === "ram" ? "ram" : "cpu";
+    actionChartState.view = { start: 0, end: 1 };
+    actionChartState.hoverT = null;
+    actionChartState.drag = null;
+    actionChartState.layout = null;
+    modal.hidden = false;
+    document.body.classList.add("action-open");
+    updateActionChartChrome();
+    requestAnimationFrame(drawActionChartModal);
+  }
+
+  function closeActionChart() {
+    const modal = $("action-chart-modal");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    actionChartState.hoverT = null;
+    actionChartState.drag = null;
+    actionChartState.layout = null;
+    const tip = $("action-chart-tooltip");
+    if (tip) tip.hidden = true;
+    if ($("action-modal").hidden && $("delivery-modal").hidden && $("history-modal").hidden && $("krr-modal").hidden) {
+      document.body.classList.remove("action-open");
+    }
+  }
+
+  function drawActionChartModal() {
+    const modal = $("action-chart-modal");
+    if (!modal || modal.hidden) return;
+    const config = actionChartConfig(actionChartState.metric);
+    if (!config) return;
+    updateActionChartChrome();
+    const layout = drawActionKRRChart("action-chart-canvas", config.points, config, {
+      view: actionChartState.view,
+      hoverT: actionChartState.hoverT
+    });
+    actionChartState.layout = layout;
+    renderActionChartTooltip(layout, config);
+  }
+
+  function renderActionChartTooltip(layout, config) {
+    const tip = $("action-chart-tooltip");
+    const stage = $("action-chart-stage");
+    const canvas = $("action-chart-canvas");
+    if (!tip || !stage || !canvas) return;
+    if (!layout || !layout.points.length || actionChartState.hoverT == null) {
+      tip.hidden = true;
+      return;
+    }
+    let nearest = layout.points[0];
+    let distance = Infinity;
+    layout.points.forEach(function (point) {
+      const delta = Math.abs(point.t - actionChartState.hoverT);
+      if (delta < distance) {
+        distance = delta;
+        nearest = point;
+      }
+    });
+    tip.innerHTML = '<strong>' + esc(actionChartTime(nearest.t)) + '</strong>' + esc(config.format(nearest.v)) + ' usage';
+    tip.hidden = false;
+    const stageRect = stage.getBoundingClientRect();
+    const canvasRect = canvas.getBoundingClientRect();
+    const width = tip.offsetWidth || 160;
+    const height = tip.offsetHeight || 42;
+    let left = (canvasRect.left - stageRect.left) + layout.xAt(nearest.t) + 12;
+    let top = (canvasRect.top - stageRect.top) + layout.yAt(nearest.v) - 10;
+    if (left + width > stageRect.width - 6) left = (canvasRect.left - stageRect.left) + layout.xAt(nearest.t) - width - 12;
+    if (left < 6) left = 6;
+    if (top + height > stageRect.height - 6) top = stageRect.height - height - 6;
+    if (top < 6) top = 6;
+    tip.style.left = left + "px";
+    tip.style.top = top + "px";
+  }
+
+  function zoomActionChart(factor, anchor) {
+    const view = actionChartState.view;
+    const span = Math.max(0.02, Math.min(1, (view.end - view.start) * factor));
+    const focus = view.start + (view.end - view.start) * Math.max(0, Math.min(1, anchor));
+    let start = focus - span * Math.max(0, Math.min(1, anchor));
+    if (start < 0) start = 0;
+    if (start + span > 1) start = 1 - span;
+    actionChartState.view = { start: start, end: start + span };
+    actionChartState.hoverT = null;
+    drawActionChartModal();
+  }
+
+  function setActionChartMetric(metric) {
+    actionChartState.metric = metric === "ram" ? "ram" : "cpu";
+    actionChartState.view = { start: 0, end: 1 };
+    actionChartState.hoverT = null;
+    drawActionChartModal();
+  }
+
+  function drawActionKRRChart(canvasId, rawPoints, config, opts) {
+    opts = opts || {};
     const canvas = $(canvasId);
-    if (!canvas) return;
+    if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    if (rect.width < 20 || rect.height < 20) return;
+    if (rect.width < 20 || rect.height < 20) return null;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.max(1, Math.floor(rect.width * dpr));
     canvas.height = Math.max(1, Math.floor(rect.height * dpr));
@@ -5550,23 +5732,38 @@
     const colors = {
       text: light ? "#5a6b60" : "#5d7085",
       grid: light ? "rgba(23,62,46,0.10)" : "rgba(148,163,184,0.10)",
+      crosshair: light ? "rgba(37,99,235,0.35)" : "rgba(96,165,250,0.45)",
       usage: light ? "#2563eb" : "#60a5fa",
       current: light ? "#94a3b8" : "#475569",
       krr: light ? "#d97706" : "#fbbf24",
       openCost: light ? "#0f9e86" : "#2dd4bf"
     };
-    const points = (rawPoints || []).map(function (point) {
-      return { t: Number(point.t || 0) * 1000, v: Number(point.v || 0) };
-    }).filter(function (point) {
-      return Number.isFinite(point.t) && Number.isFinite(point.v);
-    });
-    if (!points.length) {
+    const allPoints = actionChartPoints(rawPoints);
+    if (!allPoints.length) {
       ctx.fillStyle = colors.text;
       ctx.font = "11px ui-monospace, monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("No samples for this metric", rect.width / 2, rect.height / 2);
-      return;
+      return null;
+    }
+    let points = allPoints;
+    let timeMin = allPoints[0].t;
+    let timeMax = allPoints[allPoints.length - 1].t;
+    if (opts.view) {
+      const first = allPoints[0].t;
+      const last = allPoints[allPoints.length - 1].t;
+      const span = last - first || 1;
+      const startFraction = Math.max(0, Math.min(1, Number(opts.view.start) || 0));
+      const endFraction = Math.max(0, Math.min(1, Number(opts.view.end) || 1));
+      const lo = first + span * Math.min(startFraction, endFraction);
+      const hi = first + span * Math.max(startFraction, endFraction);
+      const subset = allPoints.filter(function (point) { return point.t >= lo && point.t <= hi; });
+      if (subset.length >= 2) {
+        points = subset;
+        timeMin = lo;
+        timeMax = hi;
+      }
     }
     const targets = [
       { label: "req", value: Number(config.current || 0), color: colors.current, dash: [5, 4] },
@@ -5581,8 +5778,6 @@
     const pad = { l: 58, r: 50, t: 28, b: 22 };
     const w = rect.width - pad.l - pad.r;
     const h = rect.height - pad.t - pad.b;
-    const timeMin = points[0].t;
-    const timeMax = points[points.length - 1].t;
     const timeSpan = timeMax - timeMin || 1;
     const xAt = function (timestamp) {
       return pad.l + ((timestamp - timeMin) / timeSpan) * w;
@@ -5608,14 +5803,14 @@
       ctx.fillText(config.format(value), pad.l - 6, y);
     }
     ctx.textBaseline = "top";
-    ctx.textAlign = "center";
-    [0, Math.floor((points.length - 1) / 2), points.length - 1].forEach(function (index, position) {
-      const x = xAt(points[index].t);
-      const alignment = position === 0 ? "left" : (position === 2 ? "right" : "center");
-      ctx.textAlign = alignment;
+    const labelCount = rect.width >= 620 ? 5 : 3;
+    for (let i = 0; i < labelCount; i++) {
+      const x = pad.l + (w * i) / Math.max(1, labelCount - 1);
+      const timestamp = timeMin + (timeSpan * i) / Math.max(1, labelCount - 1);
+      ctx.textAlign = i === 0 ? "left" : (i === labelCount - 1 ? "right" : "center");
       ctx.fillStyle = colors.text;
-      ctx.fillText(actionChartTime(points[index].t), x, pad.t + h + 4);
-    });
+      ctx.fillText(actionChartTime(timestamp), x, pad.t + h + 4);
+    }
     const line = function () {
       ctx.beginPath();
       points.forEach(function (point, index) {
@@ -5657,6 +5852,32 @@
       ctx.textBaseline = "middle";
       ctx.fillText(config.format(target.value), pad.l + w + 4, y);
     });
+    if (opts.hoverT != null) {
+      let nearest = points[0];
+      let distance = Infinity;
+      points.forEach(function (point) {
+        const delta = Math.abs(point.t - opts.hoverT);
+        if (delta < distance) {
+          distance = delta;
+          nearest = point;
+        }
+      });
+      const hx = xAt(nearest.t);
+      const hy = yAt(nearest.v);
+      ctx.save();
+      ctx.strokeStyle = colors.crosshair;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(hx, pad.t);
+      ctx.lineTo(hx, pad.t + h);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = colors.usage;
+      ctx.beginPath();
+      ctx.arc(hx, hy, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
     const legend = [{ label: "usage", color: colors.usage }].concat(targets.map(function (target) {
       return { label: target.label, color: target.color };
     }));
@@ -5671,6 +5892,7 @@
       ctx.fillText(item.label, legendX + 12, 13);
       legendX += 12 + ctx.measureText(item.label).width + 12;
     });
+    return { points: points, timeMin: timeMin, timeMax: timeMax, xAt: xAt, yAt: yAt, pad: pad, w: w, h: h };
   }
 
   function useActionKRR() {
@@ -5682,6 +5904,91 @@
       $("action-ram").value = Math.max(1, Math.round(Number(actionKRR.krrRamBytes || 0) / (1024 * 1024)));
     }
     setActionStatus("KRR targets loaded. Review and click Apply requests to submit.", false);
+  }
+
+  function bindActionChart() {
+    const modal = $("action-chart-modal");
+    if (!modal) return;
+    const closeButton = $("action-chart-close");
+    if (closeButton) closeButton.addEventListener("click", closeActionChart);
+    document.querySelectorAll("[data-action-chart-close]").forEach(function (element) {
+      element.addEventListener("click", closeActionChart);
+    });
+    const zoomIn = $("action-chart-in");
+    if (zoomIn) zoomIn.addEventListener("click", function () { zoomActionChart(0.6, 0.5); });
+    const zoomOut = $("action-chart-out");
+    if (zoomOut) zoomOut.addEventListener("click", function () { zoomActionChart(1 / 0.6, 0.5); });
+    const reset = $("action-chart-reset");
+    if (reset) reset.addEventListener("click", function () {
+      actionChartState.view = { start: 0, end: 1 };
+      actionChartState.hoverT = null;
+      drawActionChartModal();
+    });
+    document.querySelectorAll("[data-action-chart-metric]").forEach(function (button) {
+      button.addEventListener("click", function () { setActionChartMetric(button.dataset.actionChartMetric); });
+    });
+    const canvas = $("action-chart-canvas");
+    if (!canvas) return;
+    const chartCursor = function (event) {
+      const layout = actionChartState.layout;
+      if (!layout) return null;
+      const rect = canvas.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      return { x: x, fraction: Math.max(0, Math.min(1, (x - layout.pad.l) / layout.w)), layout: layout, rect: rect };
+    };
+    canvas.addEventListener("mousemove", function (event) {
+      if (actionChartState.drag) return;
+      const cursor = chartCursor(event);
+      if (!cursor) return;
+      if (cursor.x < cursor.layout.pad.l || cursor.x > cursor.layout.pad.l + cursor.layout.w) {
+        if (actionChartState.hoverT != null) {
+          actionChartState.hoverT = null;
+          drawActionChartModal();
+        }
+        return;
+      }
+      actionChartState.hoverT = cursor.layout.timeMin + cursor.fraction * (cursor.layout.timeMax - cursor.layout.timeMin);
+      drawActionChartModal();
+    });
+    canvas.addEventListener("mouseleave", function () {
+      if (actionChartState.drag || actionChartState.hoverT == null) return;
+      actionChartState.hoverT = null;
+      drawActionChartModal();
+    });
+    canvas.addEventListener("wheel", function (event) {
+      if (modal.hidden) return;
+      const cursor = chartCursor(event);
+      if (!cursor) return;
+      event.preventDefault();
+      zoomActionChart(event.deltaY > 0 ? 1.25 : 0.8, cursor.fraction);
+    }, { passive: false });
+    canvas.addEventListener("mousedown", function (event) {
+      if (event.button !== 0) return;
+      const layout = actionChartState.layout;
+      if (!layout) return;
+      actionChartState.drag = { x: event.clientX, view: { start: actionChartState.view.start, end: actionChartState.view.end } };
+      actionChartState.hoverT = null;
+      canvas.classList.add("dragging");
+      event.preventDefault();
+    });
+    window.addEventListener("mousemove", function (event) {
+      const drag = actionChartState.drag;
+      const layout = actionChartState.layout;
+      if (!drag || !layout) return;
+      const rect = canvas.getBoundingClientRect();
+      const span = drag.view.end - drag.view.start;
+      const moved = (event.clientX - drag.x) / Math.max(1, layout.w);
+      let start = drag.view.start - moved * span;
+      if (start < 0) start = 0;
+      if (start + span > 1) start = 1 - span;
+      actionChartState.view = { start: start, end: start + span };
+      drawActionChartModal();
+    });
+    window.addEventListener("mouseup", function () {
+      if (!actionChartState.drag) return;
+      actionChartState.drag = null;
+      canvas.classList.remove("dragging");
+    });
   }
 
   function bindActions() {
@@ -5718,6 +6025,10 @@
     const auditRefresh = $("audit-refresh");
     if (auditRefresh) auditRefresh.addEventListener("click", function () { loadAudit().catch(showError); });
     document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !$("action-chart-modal").hidden) {
+        closeActionChart();
+        return;
+      }
       if (event.key === "Escape" && actionState) closeAction();
       if (event.key === "Escape" && !$("delivery-modal").hidden) closeDelivery();
       if (event.key === "Escape" && !$("history-modal").hidden) closeHistory();
@@ -5942,6 +6253,7 @@
     bindBubbleToggles();
     bindLabelConfig();
     bindActions();
+    bindActionChart();
     bindSubnav();
     bindOverviewTabs();
     bindEfficiencyTabs();
@@ -5957,6 +6269,13 @@
     document.querySelectorAll(".rail-item[data-view]").forEach(function (button) {
       button.addEventListener("click", function () {
         switchView(button.dataset.view);
+      });
+    });
+
+    document.querySelectorAll("[data-view-link]").forEach(function (link) {
+      link.addEventListener("click", function (event) {
+        event.preventDefault();
+        switchView(link.dataset.viewLink);
       });
     });
 
@@ -6193,6 +6512,7 @@
       redrawBubbles();
       if (krrData) drawKRRCharts(krrData.recommendations || []);
       if (actionKRRSeries) drawActionKRRSeries();
+      if ($("action-chart-modal") && !$("action-chart-modal").hidden) drawActionChartModal();
       if (state.view === "history") {
         drawHistoryChart();
         drawHistoryDonut();

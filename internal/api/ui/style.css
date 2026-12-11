@@ -2666,3 +2666,81 @@ body.action-open { overflow: hidden; }
 .krr-summary[hidden],
 .krr-charts[hidden],
 .krr-table-wrap[hidden] { display: none; }
+
+/* Overview waste KPI link */
+.overview-kpis { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.kpi-link { display: block; color: inherit; text-decoration: none; cursor: pointer; }
+.kpi-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kpi-waste::after { background: linear-gradient(90deg, transparent, rgba(249, 115, 22, 0.75), transparent); }
+.kpi-waste .kpi-value { color: #fb923c; }
+.kpi-link-cta {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+.kpi-link:hover .kpi-link-cta { text-decoration: underline; }
+@media (max-width: 1280px) {
+  .overview-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .overview-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .overview-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Expandable usage chart */
+.krr-chart-tools { display: flex; align-items: center; gap: 8px; }
+.krr-chart-card .krr-chart-wrap { cursor: zoom-in; }
+.chart-modal { z-index: 160; }
+.chart-modal-panel { width: min(1180px, 100%); }
+.chart-modal-body { gap: 10px; }
+.chart-modal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.chart-modal-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.chart-modal-stage {
+  position: relative;
+  height: min(62vh, 620px);
+  min-height: 320px;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(148, 163, 184, 0.03);
+}
+.chart-modal-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+.chart-modal-stage canvas.dragging { cursor: grabbing; }
+.chart-modal-tooltip {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--panel-solid);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.chart-modal-tooltip strong { display: block; color: var(--dim); font-size: 9px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+.chart-modal-foot { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.chart-modal-foot .settings-note { margin: 0; }
+@media (max-width: 720px) {
+  .chart-modal-stage { height: 48vh; min-height: 260px; }
+}
