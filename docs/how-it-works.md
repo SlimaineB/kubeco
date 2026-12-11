@@ -350,7 +350,7 @@ bars. Clusters without `prometheus_url` are skipped with a warning.
 | Waste | `/efficiency` | Requests vs usage, CPU/RAM/total efficiency, idle/unallocated/shared/external cost and unmounted PVC waste |
 | Savings | `/savings`, `/recommendations/krr` | Rightsizing and abandoned-workload recommendations, idle cost, unmounted PVC savings, commitment status and an on-demand KRR cross-check |
 | Budgets | `/budgets`, `/alerts` | Create budgets, inspect thresholds and review recent alerts |
-| Assets | `/assets/nodes`, `/assets/pvs` | Node cost/efficiency and PV cost, claim, capacity, node and labels |
+| Assets | `/assets/nodes`, `/assets/pvs` | Node cost/efficiency and PV cost, claim, capacity, observed usage, node and labels |
 | Settings | `/settings/*`, `/history/actions`, `/admin/*` | Label rules, exclusions, savings assumptions/commitments, schedules, action history and ArgoCD settings |
 
 The UI uses the same query parameters for drill-downs. A namespace row can
@@ -529,6 +529,10 @@ requirements.
   group the table by both cluster and workload.
 - If unmounted PVC waste is empty, verify OpenCost's `/metrics` exposes
   `pod_pvc_allocation` with `pod="unmounted-pvs"` and PV pricing metrics.
+- If persistent volume usage is unavailable, verify Prometheus exposes
+  `kubelet_volume_stats_used_bytes` and `kubelet_volume_stats_capacity_bytes`
+  with `namespace` and `persistentvolumeclaim` labels. Some kind/local-path
+  clusters do not publish these metrics.
 - If ArgoCD actions are reverted, inspect auto-sync/self-heal; update Git for a
   durable change.
 
@@ -544,9 +548,9 @@ requirements.
 - OpenCost `/assets` and `/metrics` do not accept the allocation filter. PV
   metadata is joined by PV name, and `namespaces` is the only collector-side
   filter applied to unmounted PVC rows.
-- Only unattached PVCs are counted as storage waste. Mounted but
-  overprovisioned volumes are not reported because those metrics do not expose
-  used bytes.
+- Only unattached PVCs are counted as storage waste. Mounted-volume usage is
+  shown separately in Assets/Persistent volumes when kubelet volume stats are
+  available; it is not added to the storage waste total.
 - KRR is an optional Prometheus cross-check. It needs cAdvisor and
   kube-state-metrics data per cluster and does not change OpenCost cost rows.
   Its target is a usage recommendation, not a billing calculation. OOM bumps

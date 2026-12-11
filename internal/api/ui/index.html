@@ -512,10 +512,12 @@
       </div>
 
       <div data-asset-panel="pvs" hidden>
-        <section class="kpi-grid">
+        <section class="kpi-grid five">
           <article class="kpi kpi-accent"><span class="kpi-label">Volumes</span><span class="kpi-value" id="pvs-count">—</span><span class="kpi-sub">claims reporting</span></article>
           <article class="kpi"><span class="kpi-label">Storage spend</span><span class="kpi-value" id="pvs-cost">—</span><span class="kpi-sub">window total</span></article>
           <article class="kpi"><span class="kpi-label">Provisioned</span><span class="kpi-value" id="pvs-capacity">—</span><span class="kpi-sub">sum of claims</span></article>
+          <article class="kpi"><span class="kpi-label">Observed used</span><span class="kpi-value" id="pvs-used">—</span><span class="kpi-sub" id="pvs-used-sub">kubelet volume stats</span></article>
+          <article class="kpi"><span class="kpi-label">Storage usage</span><span class="kpi-value" id="pvs-usage">—</span><span class="kpi-sub" id="pvs-usage-sub">used / capacity</span></article>
         </section>
         <section class="panel">
           <div class="panel-head">
@@ -533,11 +535,13 @@
                   <th class="sortable" data-sort-table="pvs" data-sort="storageClass">Class</th>
                   <th class="num sortable" data-sort-table="pvs" data-sort="podCount">Pods</th>
                   <th class="num sortable" data-sort-table="pvs" data-sort="capacityBytes">Capacity</th>
+                  <th class="num sortable" data-sort-table="pvs" data-sort="usedBytes">Used</th>
+                  <th class="sortable" data-sort-table="pvs" data-sort="usageRatio">Usage</th>
                   <th class="num sortable" data-sort-table="pvs" data-sort="cost">Cost</th>
                 </tr>
               </thead>
               <tbody id="pvs-body">
-                <tr><td colspan="8" class="empty">Loading persistent volumes…</td></tr>
+                <tr><td colspan="10" class="empty">Loading persistent volumes…</td></tr>
               </tbody>
             </table>
           </div>

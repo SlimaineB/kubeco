@@ -8,6 +8,7 @@ import (
 
 	"github.com/slim/kubeco/internal/model"
 	"github.com/slim/kubeco/internal/storage/clickhouse"
+	volusage "github.com/slim/kubeco/internal/volumes"
 )
 
 type efficiencyRow struct {
@@ -326,6 +327,10 @@ type pvsResponse struct {
 	TotalCost          float64         `json:"totalCost"`
 	TotalCapacityBytes float64         `json:"totalCapacityBytes"`
 	TotalByteHours     float64         `json:"totalByteHours"`
+	TotalUsedBytes     float64         `json:"totalUsedBytes"`
+	TotalUsageCapacity float64         `json:"totalUsageCapacityBytes"`
+	UsageVolumes       int             `json:"usageVolumes"`
+	UsageWarnings      []string        `json:"usageWarnings"`
 	TotalRows          int             `json:"totalRows"`
 	Limit              int             `json:"limit"`
 	Offset             int             `json:"offset"`
@@ -350,9 +355,19 @@ func (s *Server) handlePVs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "pv query failed", err)
 		return
 	}
+	usage := map[volusage.Key]volusage.Usage(nil)
+	usageWarnings := []string{}
+	usageVolumes := 0
+	var totalUsed, totalUsageCapacity float64
+	if len(volumes) > 0 {
+		usage, usageWarnings = s.volumeUsage(r.Context(), splitList(p["cluster"]))
+		if len(usage) > 0 {
+			usageVolumes, totalUsed, totalUsageCapacity = enrichPVUsage(volumes, usage)
+		}
+	}
 	page := parsePage(r, "cost", "desc", []string{
 		"name", "claimName", "namespace", "cluster", "storageClass",
-		"podCount", "capacityBytes", "byteHours", "cost",
+		"podCount", "capacityBytes", "usedBytes", "usageRatio", "byteHours", "cost",
 	}, 25)
 	sortPVAssets(volumes, page.Sort, page.Order)
 	var totalCost, totalCapacity, totalByteHours float64
@@ -371,6 +386,10 @@ func (s *Server) handlePVs(w http.ResponseWriter, r *http.Request) {
 		TotalCost:          totalCost,
 		TotalCapacityBytes: totalCapacity,
 		TotalByteHours:     totalByteHours,
+		TotalUsedBytes:     totalUsed,
+		TotalUsageCapacity: totalUsageCapacity,
+		UsageVolumes:       usageVolumes,
+		UsageWarnings:      usageWarnings,
 		TotalRows:          totalRows,
 		Limit:              page.Limit,
 		Offset:             page.Offset,

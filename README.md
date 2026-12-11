@@ -215,7 +215,7 @@ missing (when the ClickHouse user has permission).
 | `GET` | `/api/v1/savings` | Rightsizing, abandoned-workload and unmounted-PVC savings |
 | `GET` | `/api/v1/recommendations/krr` | Independent KRR/Robusta workload targets from Prometheus (CPU/RAM) |
 | `GET` | `/api/v1/assets/nodes` | Node-level cost and efficiency |
-| `GET` | `/api/v1/assets/pvs` | Persistent volume cost, claim metadata and capacity |
+| `GET` | `/api/v1/assets/pvs` | Persistent volume cost, claim metadata, capacity and observed usage from Prometheus |
 | `GET` | `/api/v1/eco` | Estimated energy, CO₂e, water and tree-years |
 | `GET` | `/api/v1/labels` | Discovered pod label keys |
 | `GET` | `/api/v1/label-values?key=team` | Values for a pod label key |
@@ -445,6 +445,14 @@ namespace, storage class, capacity) and aggregates one row per PV. PV rows store
 the pod's node and normalized labels, so exclusions on `node` and `label:<key>`
 apply to the PV view as well as the cost views.
 
+When Prometheus is configured, the PV view also shows **observed used** bytes
+and a **usage** percentage from `kubelet_volume_stats_used_bytes`,
+`kubelet_volume_stats_capacity_bytes` and `kubelet_volume_stats_available_bytes`.
+Metrics are grouped by namespace and claim and filtered by
+`prometheus_cluster_label` when set. Clusters without kubelet volume stats
+(for example some kind/local-path setups) keep the cost and capacity data and
+show usage as unavailable.
+
 ### ArgoCD actions
 
 The **Waste** and **Savings** tables expose an **Act** button for workloads that
@@ -498,10 +506,9 @@ collector reads OpenCost's Prometheus metrics (`pod_pvc_allocation` with
 `kube_persistentvolumeclaim_info`), stores one `pv_waste` row per claim window
 and prices it from the PV hourly rate. Monthly savings use
 `capacityGiB × pricePerGBHour × monthlyHours` (730 by default), so they stay
-accurate even when the selected window has a few missing scrapes. Only unattached PVCs are reported:
-Kubernetes does not expose used bytes for a mounted volume through these
-metrics, so overprovisioned-but-mounted claims are not counted as storage
-waste.
+accurate even when the selected window has a few missing scrapes. Only unattached PVCs are reported in this waste figure:
+mounted-volume usage is shown in **Assets → Persistent volumes** when kubelet
+volume stats are available, but it is not counted as a separate waste line.
 
 ```bash
 # Hide a key and merge owner/squad into team

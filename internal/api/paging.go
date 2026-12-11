@@ -195,6 +195,10 @@ func sortPVAssets(rows []model.PVAsset, key, order string) {
 			return lessFloat(float64(a.PodCount), float64(b.PodCount), order)
 		case "capacityBytes":
 			return lessFloat(a.CapacityBytes, b.CapacityBytes, order)
+		case "usedBytes":
+			return lessFloat(a.UsedBytes, b.UsedBytes, order)
+		case "usageRatio":
+			return lessFloat(a.UsageRatio, b.UsageRatio, order)
 		case "byteHours":
 			return lessFloat(a.ByteHours, b.ByteHours, order)
 		default:

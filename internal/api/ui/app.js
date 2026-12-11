@@ -239,6 +239,12 @@
     return '<div class="eff eff-' + state + '" title="Green ≥ 60% · Amber ≥ 30% · Red < 30%"><div class="eff-track"><div class="eff-fill" style="width:' + p.toFixed(0) + '%"></div></div><span class="eff-val">' + p.toFixed(0) + '%</span></div>';
   }
 
+  function usageBar(value) {
+    const ratio = Math.max(0, Number(value || 0));
+    const state = effState(ratio);
+    return '<div class="eff eff-' + state + '" title="Volume usage: green ≥ 60% · amber ≥ 30% · red < 30%"><div class="eff-track"><div class="eff-fill" style="width:' + Math.min(100, ratio * 100).toFixed(0) + '%"></div></div><span class="eff-val">' + Math.round(ratio * 100) + '%</span></div>';
+  }
+
   function setEffValue(id, value) {
     const el = $(id);
     if (!el) return;
@@ -3461,22 +3467,36 @@
     for (const volume of volumes) total += Number(volume.cost || 0);
     if (data.totalCost != null) total = Number(data.totalCost || 0);
     const totalRows = Number(data.totalRows != null ? data.totalRows : volumes.length);
+    const usageVolumes = Number(data.usageVolumes || 0);
+    const usedBytes = Number(data.totalUsedBytes || 0);
+    const usageCapacity = Number(data.totalUsageCapacityBytes || 0);
+    const warnings = data.usageWarnings || [];
     setText("pvs-count", totalRows);
     setText("pvs-cost", moneyFine(total));
     setText("pvs-capacity", formatBytes(data.totalCapacityBytes || 0));
+    setText("pvs-used", usageVolumes > 0 ? formatBytes(usedBytes) : "—");
+    setText("pvs-used-sub", usageVolumes > 0 ? usageVolumes + " volumes with stats" : "kubelet volume stats unavailable");
+    setText("pvs-usage", usageCapacity > 0 ? pct(usedBytes / usageCapacity) : "—");
+    setText("pvs-usage-sub", usageCapacity > 0 ? formatBytes(usedBytes) + " / " + formatBytes(usageCapacity) : "used / capacity");
+    const usedEl = $("pvs-used");
+    if (usedEl) usedEl.title = warnings.length ? warnings.join(" · ") : "Actual usage reported by kubelet_volume_stats_*.";
+    const usageEl = $("pvs-usage");
+    if (usageEl) usageEl.title = warnings.length ? warnings.join(" · ") : "Actual usage reported by kubelet_volume_stats_*.";
     setText("pvs-meta", totalRows + " volumes · " + formatBytes(data.totalByteHours || 0) + " byte-hours");
     renderPager("pvs", totalRows);
     renderSortHeaders("pvs");
     const body = $("pvs-body");
     if (!body) return;
     if (!volumes.length) {
-      body.innerHTML = '<tr><td colspan="8" class="empty">No persistent volumes for this window.</td></tr>';
+      body.innerHTML = '<tr><td colspan="10" class="empty">No persistent volumes for this window.</td></tr>';
       return;
     }
     body.innerHTML = volumes.map(function (volume) {
       const claim = volume.claimName || "—";
       const namespace = volume.claimNamespace || volume.namespace || "—";
       const capacity = Number(volume.capacityBytes || 0) > 0 ? formatBytes(volume.capacityBytes) : "—";
+      const used = volume.usageAvailable ? formatBytes(volume.usedBytes) : "—";
+      const usage = volume.usageAvailable ? usageBar(volume.usageRatio) : '<span class="dim">—</span>';
       return '<tr>' +
         '<td><span class="cell-name">' + esc(claim) + '</span></td>' +
         '<td class="dim">' + esc(namespace) + '</td>' +
@@ -3485,6 +3505,8 @@
         '<td class="dim">' + esc(volume.storageClass || "—") + '</td>' +
         '<td class="num">' + esc(String(volume.podCount || 0)) + '</td>' +
         '<td class="num dim">' + esc(capacity) + '</td>' +
+        '<td class="num dim">' + esc(used) + '</td>' +
+        '<td>' + usage + '</td>' +
         '<td class="num">' + esc(moneyFine(volume.cost)) + '</td>' +
         '</tr>';
     }).join("");

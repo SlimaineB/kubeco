@@ -212,6 +212,10 @@ type PVAsset struct {
 	PodCount       int               `json:"podCount"`
 	ByteHours      float64           `json:"byteHours"`
 	CapacityBytes  float64           `json:"capacityBytes"`
+	UsedBytes      float64           `json:"usedBytes"`
+	AvailableBytes float64           `json:"availableBytes"`
+	UsageRatio     float64           `json:"usageRatio"`
+	UsageAvailable bool              `json:"usageAvailable"`
 	Cost           float64           `json:"cost"`
 }
 
