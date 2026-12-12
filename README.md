@@ -69,6 +69,25 @@ Then open <http://localhost:8080>. The compose stack starts ClickHouse, a
 synthetic OpenCost server (`mock-opencost`) generating 2,000 pods across 40
 namespaces, and kubeco. Data appears after the first collector cycle (~30s).
 
+## Simulated AWS cluster with KWOK
+
+For a Kubernetes-shaped demo with fake AWS nodes, 80 Deployments, node/PV assets,
+actions and KRR data, use the KWOK overlay instead of a real cluster:
+
+```bash
+KUBE_CONTEXT=default ./deploy/k8s/sim/install.sh
+kubectl --context default -n kubeco-sim port-forward svc/kubeco 18143:80
+# open http://localhost:18143
+```
+
+The simulation is isolated in the `kubeco-sim` namespace and exposes NodePort
+`30086`, leaving the existing `kubeco` stack untouched. KWOK creates the fake
+nodes and pods; `mock-opencost` serves both OpenCost allocations/assets and the
+fake Prometheus API used by KRR and PV usage. See
+[`deploy/k8s/sim/README.md`](deploy/k8s/sim/README.md) for the architecture,
+verification, reset and removal commands, and the known differences from a real
+EKS cluster.
+
 ## Connect real clusters
 
 1. Deploy OpenCost in each cluster (or one scoped OpenCost per Mimir
@@ -376,6 +395,13 @@ KRR uses the `namespace`, `pod` and `container` labels on cAdvisor metrics. The
 default step scales from 75s over 24h to 15m over 30d so a 14-day cross-check
 stays bounded. For Mimir, use `prometheus_tenant` or an explicit
 `X-Scope-OrgID` header.
+
+In the Act modal, KRR is first queried for the resolved action target (for
+example the Deployment returned by the Direct or ArgoCD provider). If the cost
+and KRR data are still stored at pod level, kubeco retries with the original pod
+target and shows `KRR matched the underlying pod <name>` instead of an empty
+result. This fallback only affects the cross-check; it does not rewrite cost
+rows or change the action target.
 
 ### Prometheus/Mimir gateway
 
@@ -737,6 +763,7 @@ internal/storage      ClickHouse schema and queries
 internal/alerts       budget evaluation engine
 internal/model        domain types
 internal/config       YAML + env configuration
+deploy/k8s/sim        KWOK AWS simulation overlay and verification script
 ```
 
 ## Roadmap

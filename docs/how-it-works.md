@@ -340,6 +340,14 @@ $/byte-hour from the selected window. Stored costs and the `/savings` response
 stay unchanged; the UI renders both recommendations side by side with CPU/RAM
 bars. Clusters without `prometheus_url` are skipped with a warning.
 
+In the Act modal, the first query uses the resolved delivery target. Direct and
+ArgoCD can resolve a pod-level Savings row to its Deployment or ReplicaSet, but
+older OpenCost/KRR data may still be keyed by pod. When the resolved target
+returns no row, the UI retries with the original pod target and labels the
+result `KRR matched the underlying pod <name>`. This is a display fallback only:
+the action still targets the resolved workload and stored cost rows are not
+modified.
+
 ### UI views
 
 | View | Endpoint(s) | What it answers |
@@ -484,6 +492,45 @@ This starts ClickHouse, the synthetic `mock-opencost` server and kubeco. Data
 appears after the first collector interval (about 30 seconds in the demo
 composition).
 
+### Simulated AWS cluster with KWOK
+
+The KWOK overlay is a Kubernetes-shaped alternative to the Docker demo:
+
+```bash
+KUBE_CONTEXT=default ./deploy/k8s/sim/install.sh
+kubectl --context default -n kubeco-sim port-forward svc/kubeco 18143:80
+# http://localhost:18143
+```
+
+The flow is:
+
+```text
+KWOK nodes + Deployments + usage annotations
+        │
+        ▼
+mock-opencost  /allocation  /assets  /metrics  /api/v1/query*
+        │
+        ▼
+kubeco collector → ClickHouse → kubeco API/UI
+```
+
+- The stack lives in `kubeco-sim`, uses NodePort `30086`, and does not alter the
+  normal `kubeco` deployment.
+- Fake nodes are tainted `kwok.x-k8s.io/node=fake:NoSchedule` and labelled with
+  synthetic AWS region, zone, instance type and node-group metadata.
+- `mock-opencost` supplies deterministic OpenCost allocations, node/PV assets,
+  workload/PV Prometheus metrics and KRR owner data. It is not a complete
+  Prometheus replacement.
+- The Direct provider is enabled for `aws-sim`, so Act/rightsize previews and
+  KRR work against the fake Deployments.
+- `kubectl top` may remain empty on clusters such as k3s because the real
+  metrics-server does not know the KWOK nodes. kubeco reads the fake Prometheus
+  API instead, so its screens are unaffected.
+
+Use `./deploy/k8s/sim/verify.sh` after the first scrape and
+`KUBE_CONTEXT=default ./deploy/k8s/sim/uninstall.sh` to remove the simulation.
+See [`deploy/k8s/sim/README.md`](../deploy/k8s/sim/README.md) for details.
+
 ### Real mode, one cluster
 
 1. Install OpenCost and point it at your Prometheus/Mimir.
@@ -576,3 +623,5 @@ requirements.
 | Workload scheduler | `internal/scheduler/scheduler.go` |
 | Budget alerts | `internal/alerts/engine.go` |
 | Embedded UI | `internal/api/ui/` |
+| KWOK simulation | `deploy/k8s/sim/` |
+| Synthetic OpenCost/Prometheus | `cmd/mock-opencost/main.go` |
