@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-opencost
+  namespace: kubeco-sim
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mock-opencost
+  template:
+    metadata:
+      labels:
+        app: mock-opencost
+    spec:
+      containers:
+        - name: mock-opencost
+          image: kubeco-mock-opencost:local
+          imagePullPolicy: IfNotPresent
+          args:
+            - -addr
+            - :9003
+            - -cluster
+            - aws-sim
+            - -pods
+            - "80"
+            - -namespaces
+            - "8"
+            - -apps
+            - "10"
+            - -nodes
+            - "8"
+            - -namespace-names
+            - storefront,checkout,payments,identity,catalog,analytics,platform,batch
+            - -app-names
+            - frontend,cart,checkout-api,payments-api,ledger,auth,catalog-api,search,recommendations,worker
+          ports:
+            - name: http
+              containerPort: 9003
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-opencost
+  namespace: kubeco-sim
+spec:
+  selector:
+    app: mock-opencost
+  ports:
+    - name: http
+      port: 9003
+      targetPort: http

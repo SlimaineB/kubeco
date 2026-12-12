@@ -1,0 +1,401 @@
+# Fake AWS nodes managed by KWOK. The taint keeps real workloads away.
+
+apiVersion: v1
+kind: Node
+metadata:
+  name: node-00
+  annotations:
+    kwok.x-k8s.io/node: fake
+    node.alpha.kubernetes.io/ttl: "0"
+  labels:
+    beta.kubernetes.io/arch: amd64
+    beta.kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+    kubernetes.io/os: linux
+    kubernetes.io/hostname: node-00
+    node.kubernetes.io/instance-type: m5.large
+    node.kubernetes.io/region: us-east-1
+    node.kubernetes.io/zone: us-east-1a
+    topology.kubernetes.io/region: us-east-1
+    topology.kubernetes.io/zone: us-east-1a
+    eks.amazonaws.com/nodegroup: sim-general
+    node.kubernetes.io/role: sim
+    type: kwok
+spec:
+  taints:
+    - key: kwok.x-k8s.io/node
+      value: fake
+      effect: NoSchedule
+status:
+  capacity:
+    cpu: "2"
+    memory: 8Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  allocatable:
+    cpu: "2"
+    memory: 8Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  nodeInfo:
+    architecture: amd64
+    bootID: ""
+    containerRuntimeVersion: containerd://1.7.0
+    kernelVersion: 6.1.0-aws
+    kubeProxyVersion: v1.34.0
+    kubeletVersion: v1.34.0
+    machineID: ""
+    operatingSystem: linux
+    osImage: Amazon Linux 2023
+    systemUUID: ""
+---
+
+apiVersion: v1
+kind: Node
+metadata:
+  name: node-01
+  annotations:
+    kwok.x-k8s.io/node: fake
+    node.alpha.kubernetes.io/ttl: "0"
+  labels:
+    beta.kubernetes.io/arch: amd64
+    beta.kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+    kubernetes.io/os: linux
+    kubernetes.io/hostname: node-01
+    node.kubernetes.io/instance-type: m5.xlarge
+    node.kubernetes.io/region: us-east-1
+    node.kubernetes.io/zone: us-east-1b
+    topology.kubernetes.io/region: us-east-1
+    topology.kubernetes.io/zone: us-east-1b
+    eks.amazonaws.com/nodegroup: sim-general
+    node.kubernetes.io/role: sim
+    type: kwok
+spec:
+  taints:
+    - key: kwok.x-k8s.io/node
+      value: fake
+      effect: NoSchedule
+status:
+  capacity:
+    cpu: "4"
+    memory: 16Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  allocatable:
+    cpu: "4"
+    memory: 16Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  nodeInfo:
+    architecture: amd64
+    bootID: ""
+    containerRuntimeVersion: containerd://1.7.0
+    kernelVersion: 6.1.0-aws
+    kubeProxyVersion: v1.34.0
+    kubeletVersion: v1.34.0
+    machineID: ""
+    operatingSystem: linux
+    osImage: Amazon Linux 2023
+    systemUUID: ""
+---
+
+apiVersion: v1
+kind: Node
+metadata:
+  name: node-02
+  annotations:
+    kwok.x-k8s.io/node: fake
+    node.alpha.kubernetes.io/ttl: "0"
+  labels:
+    beta.kubernetes.io/arch: amd64
+    beta.kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+    kubernetes.io/os: linux
+    kubernetes.io/hostname: node-02
+    node.kubernetes.io/instance-type: m6i.large
+    node.kubernetes.io/region: us-east-1
+    node.kubernetes.io/zone: us-east-1c
+    topology.kubernetes.io/region: us-east-1
+    topology.kubernetes.io/zone: us-east-1c
+    eks.amazonaws.com/nodegroup: sim-general
+    node.kubernetes.io/role: sim
+    type: kwok
+spec:
+  taints:
+    - key: kwok.x-k8s.io/node
+      value: fake
+      effect: NoSchedule
+status:
+  capacity:
+    cpu: "2"
+    memory: 8Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  allocatable:
+    cpu: "2"
+    memory: 8Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  nodeInfo:
+    architecture: amd64
+    bootID: ""
+    containerRuntimeVersion: containerd://1.7.0
+    kernelVersion: 6.1.0-aws
+    kubeProxyVersion: v1.34.0
+    kubeletVersion: v1.34.0
+    machineID: ""
+    operatingSystem: linux
+    osImage: Amazon Linux 2023
+    systemUUID: ""
+---
+
+apiVersion: v1
+kind: Node
+metadata:
+  name: node-03
+  annotations:
+    kwok.x-k8s.io/node: fake
+    node.alpha.kubernetes.io/ttl: "0"
+  labels:
+    beta.kubernetes.io/arch: amd64
+    beta.kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+    kubernetes.io/os: linux
+    kubernetes.io/hostname: node-03
+    node.kubernetes.io/instance-type: c5.xlarge
+    node.kubernetes.io/region: us-east-1
+    node.kubernetes.io/zone: us-east-1a
+    topology.kubernetes.io/region: us-east-1
+    topology.kubernetes.io/zone: us-east-1a
+    eks.amazonaws.com/nodegroup: sim-compute
+    node.kubernetes.io/role: sim
+    type: kwok
+spec:
+  taints:
+    - key: kwok.x-k8s.io/node
+      value: fake
+      effect: NoSchedule
+status:
+  capacity:
+    cpu: "4"
+    memory: 8Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  allocatable:
+    cpu: "4"
+    memory: 8Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  nodeInfo:
+    architecture: amd64
+    bootID: ""
+    containerRuntimeVersion: containerd://1.7.0
+    kernelVersion: 6.1.0-aws
+    kubeProxyVersion: v1.34.0
+    kubeletVersion: v1.34.0
+    machineID: ""
+    operatingSystem: linux
+    osImage: Amazon Linux 2023
+    systemUUID: ""
+---
+
+apiVersion: v1
+kind: Node
+metadata:
+  name: node-04
+  annotations:
+    kwok.x-k8s.io/node: fake
+    node.alpha.kubernetes.io/ttl: "0"
+  labels:
+    beta.kubernetes.io/arch: amd64
+    beta.kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+    kubernetes.io/os: linux
+    kubernetes.io/hostname: node-04
+    node.kubernetes.io/instance-type: c5.2xlarge
+    node.kubernetes.io/region: us-east-1
+    node.kubernetes.io/zone: us-east-1b
+    topology.kubernetes.io/region: us-east-1
+    topology.kubernetes.io/zone: us-east-1b
+    eks.amazonaws.com/nodegroup: sim-compute
+    node.kubernetes.io/role: sim
+    type: kwok
+spec:
+  taints:
+    - key: kwok.x-k8s.io/node
+      value: fake
+      effect: NoSchedule
+status:
+  capacity:
+    cpu: "8"
+    memory: 16Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  allocatable:
+    cpu: "8"
+    memory: 16Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  nodeInfo:
+    architecture: amd64
+    bootID: ""
+    containerRuntimeVersion: containerd://1.7.0
+    kernelVersion: 6.1.0-aws
+    kubeProxyVersion: v1.34.0
+    kubeletVersion: v1.34.0
+    machineID: ""
+    operatingSystem: linux
+    osImage: Amazon Linux 2023
+    systemUUID: ""
+---
+
+apiVersion: v1
+kind: Node
+metadata:
+  name: node-05
+  annotations:
+    kwok.x-k8s.io/node: fake
+    node.alpha.kubernetes.io/ttl: "0"
+  labels:
+    beta.kubernetes.io/arch: amd64
+    beta.kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+    kubernetes.io/os: linux
+    kubernetes.io/hostname: node-05
+    node.kubernetes.io/instance-type: r5.large
+    node.kubernetes.io/region: us-east-1
+    node.kubernetes.io/zone: us-east-1c
+    topology.kubernetes.io/region: us-east-1
+    topology.kubernetes.io/zone: us-east-1c
+    eks.amazonaws.com/nodegroup: sim-memory
+    node.kubernetes.io/role: sim
+    type: kwok
+spec:
+  taints:
+    - key: kwok.x-k8s.io/node
+      value: fake
+      effect: NoSchedule
+status:
+  capacity:
+    cpu: "2"
+    memory: 16Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  allocatable:
+    cpu: "2"
+    memory: 16Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  nodeInfo:
+    architecture: amd64
+    bootID: ""
+    containerRuntimeVersion: containerd://1.7.0
+    kernelVersion: 6.1.0-aws
+    kubeProxyVersion: v1.34.0
+    kubeletVersion: v1.34.0
+    machineID: ""
+    operatingSystem: linux
+    osImage: Amazon Linux 2023
+    systemUUID: ""
+---
+
+apiVersion: v1
+kind: Node
+metadata:
+  name: node-06
+  annotations:
+    kwok.x-k8s.io/node: fake
+    node.alpha.kubernetes.io/ttl: "0"
+  labels:
+    beta.kubernetes.io/arch: amd64
+    beta.kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+    kubernetes.io/os: linux
+    kubernetes.io/hostname: node-06
+    node.kubernetes.io/instance-type: r5.xlarge
+    node.kubernetes.io/region: us-east-1
+    node.kubernetes.io/zone: us-east-1a
+    topology.kubernetes.io/region: us-east-1
+    topology.kubernetes.io/zone: us-east-1a
+    eks.amazonaws.com/nodegroup: sim-memory
+    node.kubernetes.io/role: sim
+    type: kwok
+spec:
+  taints:
+    - key: kwok.x-k8s.io/node
+      value: fake
+      effect: NoSchedule
+status:
+  capacity:
+    cpu: "4"
+    memory: 32Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  allocatable:
+    cpu: "4"
+    memory: 32Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  nodeInfo:
+    architecture: amd64
+    bootID: ""
+    containerRuntimeVersion: containerd://1.7.0
+    kernelVersion: 6.1.0-aws
+    kubeProxyVersion: v1.34.0
+    kubeletVersion: v1.34.0
+    machineID: ""
+    operatingSystem: linux
+    osImage: Amazon Linux 2023
+    systemUUID: ""
+---
+
+apiVersion: v1
+kind: Node
+metadata:
+  name: node-07
+  annotations:
+    kwok.x-k8s.io/node: fake
+    node.alpha.kubernetes.io/ttl: "0"
+  labels:
+    beta.kubernetes.io/arch: amd64
+    beta.kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
+    kubernetes.io/os: linux
+    kubernetes.io/hostname: node-07
+    node.kubernetes.io/instance-type: m6i.xlarge
+    node.kubernetes.io/region: us-east-1
+    node.kubernetes.io/zone: us-east-1b
+    topology.kubernetes.io/region: us-east-1
+    topology.kubernetes.io/zone: us-east-1b
+    eks.amazonaws.com/nodegroup: sim-general
+    node.kubernetes.io/role: sim
+    type: kwok
+spec:
+  taints:
+    - key: kwok.x-k8s.io/node
+      value: fake
+      effect: NoSchedule
+status:
+  capacity:
+    cpu: "4"
+    memory: 16Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  allocatable:
+    cpu: "4"
+    memory: 16Gi
+    pods: "110"
+    ephemeral-storage: 100Gi
+  nodeInfo:
+    architecture: amd64
+    bootID: ""
+    containerRuntimeVersion: containerd://1.7.0
+    kernelVersion: 6.1.0-aws
+    kubeProxyVersion: v1.34.0
+    kubeletVersion: v1.34.0
+    machineID: ""
+    operatingSystem: linux
+    osImage: Amazon Linux 2023
+    systemUUID: ""
+---

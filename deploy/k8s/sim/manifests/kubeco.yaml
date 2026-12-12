@@ -1,0 +1,121 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubeco-config
+  namespace: kubeco-sim
+data:
+  config.yaml: |
+    log_level: info
+
+    server:
+      addr: ":8080"
+      currency: USD
+      enable_cors: true
+
+    clickhouse:
+      database: kubeco
+      raw_retention_days: 30
+      rollup_retention_days: 400
+
+    collector:
+      interval: 30s
+      window: 1h
+      lookback: 30
+      currency: USD
+      aggregate: pod
+      store_raw: true
+      clusters:
+        - name: aws-sim
+          cluster_id: aws-sim
+          opencost_url: http://mock-opencost:9003
+          timeout: 30s
+          prometheus_url: http://mock-opencost:9003
+          prometheus_cluster_label: cluster
+
+    direct:
+      enabled: true
+      cluster_id: aws-sim
+      in_place_resize: false
+
+    alerts:
+      enabled: true
+      eval_interval: 1m
+      cooldown: 10m
+      warn_ratio: 0.8
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubeco
+  namespace: kubeco-sim
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kubeco
+  template:
+    metadata:
+      labels:
+        app: kubeco
+    spec:
+      serviceAccountName: kubeco-sim
+      containers:
+        - name: kubeco
+          image: kubeco-kubeco:local
+          imagePullPolicy: IfNotPresent
+          args:
+            - all
+            - -config
+            - /etc/kubeco/config.yaml
+          env:
+            - name: KUBECO_CLICKHOUSE_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: clickhouse-auth
+                  key: dsn
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: config
+              mountPath: /etc/kubeco
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: config
+          configMap:
+            name: kubeco-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubeco
+  namespace: kubeco-sim
+spec:
+  type: NodePort
+  selector:
+    app: kubeco
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30086
