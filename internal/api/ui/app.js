@@ -4992,6 +4992,12 @@
       return;
     }
     if (!target.cluster) target.cluster = fallbackCluster();
+    const sourceTarget = {
+      cluster: target.cluster,
+      namespace: target.namespace,
+      workload: target.workload,
+      kind: target.kind
+    };
     const managed = deliveryItemsForSource(source, index);
     const item = managed.find(function (entry) { return entry.provider === "argocd"; }) || managed[0];
     if (item) {
@@ -5003,6 +5009,10 @@
     if (!target.cluster) {
       showError(new Error("Select or group by a cluster to use actions."));
       return;
+    }
+    if (sourceTarget.namespace !== target.namespace || sourceTarget.workload !== target.workload ||
+        String(sourceTarget.kind || "") !== String(target.kind || "")) {
+      target.krrSource = sourceTarget;
     }
     openActionForTarget(target);
   }
@@ -5433,12 +5443,23 @@
       result.innerHTML = "";
     }
     try {
-      const data = await fetchJSON("/api/v1/recommendations/krr?" + actionKRRParams(target).toString());
+      let data = await fetchJSON("/api/v1/recommendations/krr?" + actionKRRParams(target).toString());
       if (request !== actionKRRRequest) return;
-      const rows = data.recommendations || [];
-      const row = rows.find(function (entry) {
+      let rows = data.recommendations || [];
+      let row = rows.find(function (entry) {
         return entry.namespace === target.namespace && entry.workload === target.workload;
       }) || rows[0];
+      let fallbackWorkload = "";
+      if (!row && actionState.krrSource) {
+        const source = actionState.krrSource;
+        data = await fetchJSON("/api/v1/recommendations/krr?" + actionKRRParams(source).toString());
+        if (request !== actionKRRRequest) return;
+        rows = data.recommendations || [];
+        row = rows.find(function (entry) {
+          return entry.namespace === source.namespace && entry.workload === source.workload;
+        }) || rows[0];
+        if (row) fallbackWorkload = source.workload || row.workload || "";
+      }
       if (!row) {
         if (result) {
           result.hidden = false;
@@ -5465,7 +5486,7 @@
       }
       actionKRR = row;
       actionKRRSeries = data.series && (!data.series.cluster || data.series.cluster === actionState.cluster) ? data.series : null;
-      renderActionKRR(row, data);
+      renderActionKRR(row, data, fallbackWorkload);
     } catch (err) {
       if (request !== actionKRRRequest) return;
       if (result) {
@@ -5503,7 +5524,7 @@
     return '<div class="action-krr-stat"><span>' + esc(label) + '</span><strong>' + value + '</strong></div>';
   }
 
-  function renderActionKRR(row, data) {
+  function renderActionKRR(row, data, fallbackWorkload) {
     const result = $("action-krr-result");
     if (!result) return;
     const cpu = row.krrCpuAvailable ? formatCoresFine(row.krrCpuCores) : "—";
@@ -5533,6 +5554,9 @@
     const oomNote = row.krrOomKilled
       ? '<span class="action-krr-note">OOMKilled detected: KRR RAM uses max(request or peak + 100Mi, usage × OOM ratio).</span>'
       : "";
+    const fallbackNote = fallbackWorkload
+      ? '<span class="action-krr-note">KRR matched the underlying pod ' + esc(fallbackWorkload) + '.</span>'
+      : "";
     const charts = hasSeries
       ? '<div class="action-krr-charts">' +
           '<section class="krr-chart-card"><div class="krr-chart-head"><h3>CPU usage over time</h3><div class="krr-chart-tools"><span class="panel-meta">cores</span><button class="ghost mini" type="button" data-action-chart-open="cpu">Expand</button></div></div><div class="krr-chart-wrap" data-action-chart-open="cpu"><canvas id="action-krr-cpu-chart" aria-label="CPU usage, current request, KRR and OpenCost targets over time"></canvas></div></section>' +
@@ -5551,7 +5575,7 @@
         actionKRRStat("Match", esc(krrMatchLabel(row.match || "missing"))) +
       '</div>' +
       charts +
-      (seriesNote || oomNote ? '<div class="action-krr-note">' + seriesNote + oomNote + '</div>' : "") +
+      (seriesNote || oomNote || fallbackNote ? '<div class="action-krr-note">' + [seriesNote, oomNote, fallbackNote].filter(Boolean).join(" ") + '</div>' : "") +
       '<div class="action-krr-actions"><button class="ghost mini" id="action-krr-use" type="button"' +
       (canUse ? "" : " disabled") + '>Use KRR targets</button>' +
       '<span class="action-krr-note">Only fills the fields; Apply requests is still required.</span></div>';
